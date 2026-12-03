@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { getEngine } from '@/lib/audio';
 import { cloneBeat, normalizeBeat } from '@/lib/beat';
 import { LANES, LOOP_BY_ID, SLOTS, SLOT_BY_ID, SURVEY_URL, type LoopDef, type SlotId } from '@/lib/config';
-import { collaborationGroups, normalizeTags, joinedSlots, matchupsFor, pairKey, playerName, standings } from '@/lib/game';
+import { collaborationGroups, normalizeTags, joinedSlots, matchupsFor, pairKey, playerName, standings, type Standing } from '@/lib/game';
 import type { RoomStore } from '@/lib/store';
 import type { Beat, RoomState } from '@/lib/types';
 import { useSyncedBeat } from '@/lib/useSyncedBeat';
@@ -15,11 +15,8 @@ import { playerBank } from '@/lib/packs';
 import type { SongPreview as Preview } from '@/lib/songs';
 import { tasteFit } from '@/lib/matching';
 import { BattleInstructions } from './PhaseInstructions';
-import { SpotifyPicker } from './SpotifyPicker';
-import { SongArt } from './TasteAudio';
-import { SongPicker, SongPreview } from './SongPreview';
-import { feedbackFor, votePatch, votingBeat } from '@/lib/voting';
-import { PHASES } from '@/lib/config';
+import { SongEmbed, SongSearch } from './SongPreview';
+import { feedbackFor, submissionLetters, votePatch, votingBeat } from '@/lib/voting';
 
 type P = { room: RoomState; slot: SlotId };
 type PS = P & { store: RoomStore };
@@ -35,9 +32,9 @@ function LoopList({ loops }: { loops: LoopDef[] }) {
   const engine = getEngine();
   useEffect(() => { engine.loadLoops(loops.map((l) => l.id)); }, [engine, loops]);
   return (
-    <div className="card-list">
+    <div className="loop-list">
       {loops.map((l) => (
-        <button key={l.id} type="button" className="card row" style={{ justifyContent: 'space-between', textAlign: 'left' }}
+        <button key={l.id} type="button" className="card row" style={{ justifyContent: 'space-between', textAlign: 'left', padding: '10px 12px' }}
           onClick={async () => { await engine.unlock(); engine.previewLoop(l.id); }} aria-label={`Preview ${l.name}`}>
           <span className="row" style={{ gap: 8 }}><span className="dot" style={{ background: LANE_COLOR[l.lane] }} /><strong>{l.name}</strong></span>
           <PlayIcon />
@@ -51,98 +48,97 @@ export function Lobby({ room, slot }: P) {
   const bank = playerBank(room.players[slot], slot, room);
   const joined = joinedSlots(room);
   return (
-    <>
-      <section className="panel big-center">
-        <h1>You’re in, {playerName(room, slot)}.</h1>
-        <p>{joined.length} of {SLOTS.length} players here. The battle starts when the host is ready. Grab headphones and get to know your sounds.</p>
-        <div className="row" style={{ justifyContent: 'center' }}>{joined.map((s) => <SeatChip key={s} room={room} slot={s} />)}</div>
+    <div className="split">
+      <div className="col">
+        <section className="panel">
+          <h1 className="hello">You’re in, {playerName(room, slot)}.</h1>
+          <p className="hint" style={{ fontSize: 14 }}>{joined.length} of {SLOTS.length} players here. The battle starts when the host is ready. Grab headphones and get to know your sounds.</p>
+          <div className="row" style={{ marginTop: 10 }}>{joined.map((s) => <SeatChip key={s} room={room} slot={s} />)}</div>
+        </section>
+        <BattleInstructions />
+      </div>
+      <section className="panel fill">
+        <div className="panel-head"><h2>Your sounds</h2><span className="hint">Everyone shares the main sample. {room.battle ? 'Your pack is unique to you this battle.' : 'Start a new battle to get unique packs.'}</span></div>
+        <div className="scroll-y"><LoopList loops={[...battleSample(room).loops, ...bank.loops]} /></div>
       </section>
-      <BattleInstructions />
-      <section className="panel">
-        <div className="panel-head"><h2>Your sounds</h2><span className="hint">Everyone shares this battle’s main sample. {room.battle ? 'Your complementary pack is unique to you in this battle.' : 'Start a new battle to get unique packs.'}</span></div>
-        <LoopList loops={[...battleSample(room).loops, ...bank.loops]} />
-      </section>
-    </>
+    </div>
   );
 }
 
 export function TasteDrop({ room, store, slot }: PS) {
   const mine = room.players[slot]?.taste;
-  const [song, setSong] = useState(mine?.song || '');
   const [tags, setTags] = useState<string[]>(mine?.tags || ['', '']);
-  const [preview, setPreview] = useState<Preview | undefined>(mine?.preview);
+  const [preview, setPreview] = useState<Preview | undefined>(mine?.preview?.provider === 'spotify' ? mine.preview : undefined);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(!mine);
   const [error, setError] = useState('');
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!song.trim()) { setError('Add a song (artist and title).'); return; }
+    if (!preview) { setError('Search for your song and select it from the Spotify results.'); return; }
     const normalized = normalizeTags(tags);
     if (normalized.length !== 2) { setError('Write two different vibe tags.'); return; }
     setSaving(true);
     try {
-      await store.update({ [`players.${slot}.taste`]: { song: song.trim().slice(0, 100), tags: normalized, ...(preview ? { preview } : {}) } });
+      await store.update({ [`players.${slot}.taste`]: { song: preview.title.slice(0, 100), tags: normalized, preview } });
       setEditing(false);
-    } catch { setError('Your taste could not be saved. Please try again.'); }
+    } catch (err) { setError(err instanceof Error && err.message ? err.message : 'Your taste could not be saved. Please try again.'); }
     finally { setSaving(false); }
   };
   const wall = joinedSlots(room).filter((s) => room.players[s]?.taste);
   return (
-    <>
-      {editing ? (
-        <section className="panel">
-          <form className="stack" style={{ gap: 18, maxWidth: 640 }} onSubmit={save} noValidate>
-            <h2 style={{ fontSize: 20 }}>Drop one song that defines your taste</h2>
-            <SpotifyPicker preview={preview} onPick={(title, suggestions, picked) => { setSong(title); setTags(suggestions); setPreview(picked); setError(''); }} onRemove={() => setPreview(undefined)} />
-            <div className="field">
-              <label htmlFor="song">Song</label>
-              <input id="song" className="input" value={song} maxLength={100} placeholder="Artist – Title" onChange={(e) => { setSong(e.target.value); setError(''); }} />
-            </div>
-            <details><summary>No Spotify? Search the song or paste a YouTube / Apple Music link</summary>
-            <SongPicker song={song} preview={preview} onPick={selected => { setPreview(selected); if (selected) setSong(selected.title.slice(0, 100)); }} />
-            </details>
+    <div className="split">
+      <section className="panel fill">
+        {editing ? (
+          <form className="stack scroll-y" style={{ gap: 16 }} onSubmit={save} noValidate>
+            <h2 style={{ fontSize: 18 }}>Drop one song that defines your taste</h2>
+            <SongSearch picked={preview} onPick={picked => { setPreview(picked); setError(''); }} />
             <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0, gap: 10 }}>
-              <legend>Write two vibe tags</legend>
-              <span className="hint">Suggested from the song’s genre — change them to your own words. Matching uses related meanings, not just identical tags, plus your selected song’s available artist and genre.</span>
-              {[0, 1].map(i => <div className="field" key={i}>
+              <legend style={{ fontWeight: 600, marginBottom: 4 }}>Describe the vibe in your own words</legend>
+              <span className="hint">Two short tags, like “late night” or “bouncy”. Your Flip Back partner is matched by these, plus your song’s artist and genre.</span>
+              <div className="row" style={{ flexWrap: 'nowrap' }}>{[0, 1].map(i => <div className="field grow" key={i}>
                 <label htmlFor={`vibe-${i}`}>Vibe {i + 1}</label>
                 <input id={`vibe-${i}`} className="input" maxLength={30} value={tags[i] || ''} placeholder={i === 0 ? 'e.g. late night' : 'e.g. bouncy'}
                   onChange={e => { setTags(current => [0, 1].map(j => j === i ? e.target.value : current[j] || '')); setError(''); }} />
-              </div>)}
+              </div>)}</div>
             </fieldset>
             {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
-            <div><button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Drop it on the wall'}</button></div>
+            <div><button type="submit" className="btn btn-primary" disabled={saving || !preview}>{saving ? 'Saving…' : 'Drop it on the wall'}</button></div>
           </form>
-        </section>
-      ) : (
-        <section className="panel row" style={{ justifyContent: 'space-between' }}>
-          <span className="row ok" style={{ gap: 6 }}><CheckIcon /> Your taste is on the wall. Your Flip Back partner is matched by these tags.</span>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>Change</button>
-        </section>
-      )}
-      <section className="panel">
-        <div className="panel-head"><h2>Taste wall</h2><span className="hint">{wall.length} of {joinedSlots(room).length} dropped · press play to hear someone’s pick</span></div>
-        <div className="card-list">
-          {wall.map((s) => {
-            const t = room.players[s]!.taste!;
-            return (
-              <div key={s} className="card stack" style={{ gap: 8, borderColor: s === slot ? 'var(--ink)' : undefined }}>
-                <SeatChip room={room} slot={s} />
-                <SongArt preview={t.preview} />
-                <strong style={{ fontSize: 15 }}>{t.song}</strong>
-                <SongPreview key={t.preview?.url} preview={t.preview} />
-                <div className="row" style={{ gap: 6 }}>{t.tags.map((tg) => <span key={tg} className="tag tag-sm">{tg}</span>)}</div>
-              </div>
-            );
-          })}
+        ) : (
+          <div className="stack">
+            <span className="row ok" style={{ gap: 6 }}><CheckIcon /> Your taste is on the wall.</span>
+            <SongEmbed preview={mine?.preview} />
+            <div className="row" style={{ gap: 6 }}>{mine?.tags.map(tg => <span key={tg} className="tag tag-sm">{tg}</span>)}</div>
+            <p className="hint" style={{ margin: 0 }}>Your Flip Back partner is matched by these tags and your song. Play others’ picks on the wall while you wait.</p>
+            <div><button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>Change</button></div>
+          </div>
+        )}
+      </section>
+      <section className="panel fill">
+        <div className="panel-head"><h2>Taste wall</h2><span className="hint">{wall.length} of {joinedSlots(room).length} dropped</span></div>
+        <div className="scroll-y">
+          {!wall.length && <p className="hint">Nobody has dropped a song yet. Be the first.</p>}
+          <div className="wall-grid">
+            {wall.map((s) => {
+              const t = room.players[s]!.taste!;
+              return (
+                <div key={s} className="card stack wall-card" data-me={s === slot}>
+                  <SeatChip room={room} slot={s} />
+                  {t.preview ? <SongEmbed preview={t.preview} /> : <strong>{t.song}</strong>}
+                  <div className="row" style={{ gap: 6 }}>{t.tags.map((tg) => <span key={tg} className="tag tag-sm">{tg}</span>)}</div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </section>
-    </>
+    </div>
   );
 }
 
 export function Vote({ room, store, slot }: PS) {
   const matchups = useMemo(() => matchupsFor(room, slot), [room, slot]);
+  const letters = useMemo(() => submissionLetters(room), [room.voting, room.battle?.id]);
   const votes = room.players[slot]?.votes || {};
   const nextIdx = matchups.findIndex(([a, b]) => !votes[pairKey(a, b)]);
   const [viewIdx, setViewIdx] = useState<number | null>(null);
@@ -171,6 +167,7 @@ export function Vote({ room, store, slot }: PS) {
   const [a, b] = matchups[idx];
   const key = pairKey(a, b);
   const picked = pending?.slot ?? votes[key];
+  const letter = (s: SlotId) => letters[s] || '?';
   const choose = async (w: SlotId) => {
     if (busy.current) return;
     busy.current = true;
@@ -189,97 +186,115 @@ export function Vote({ room, store, slot }: PS) {
     }
   };
   return (
-    <section className="panel">
+    <section className="panel fill vote-panel">
       <div className="panel-head">
-        <h2>Matchup {idx + 1} of {matchups.length}: which flip hits harder?</h2>
-        <span className="hint">Names stay hidden until the reveal. Your schedule balances how often each beat is heard.</span>
+        <h2>Matchup {idx + 1} of {matchups.length}: Beat {letter(a)} vs Beat {letter(b)}</h2>
+        <span className="hint">Each beat keeps its letter for the whole vote. Names stay hidden until the reveal. Comments are optional and save with your pick.</span>
       </div>
-      <p className="hint">Listen to both beats, leave a kind, specific comment, then pick your favorite. Try “I felt…” or “One thing you could try…”. Comments are optional and save with your vote; creators see your name after reveal.</p>
       <div className="versus">
-        {([a, b] as SlotId[]).map((s, i) => (
+        {([a, b] as SlotId[]).map((s) => (
           <div key={s} className="choice" data-picked={picked === s}>
-            <h3>Beat {i === 0 ? 'A' : 'B'}</h3>
-            <BeatPlayer id={`vote-${key}-${s}`} beat={votingBeat(room, s)} label={`Beat ${i === 0 ? 'A' : 'B'}`} big />
+            <div className="row" style={{ flexWrap: 'nowrap' }}>
+              <span className="beat-letter" aria-hidden="true">{letter(s)}</span>
+              <h3>Beat {letter(s)}</h3>
+            </div>
+            <BeatPlayer id={`vote-${key}-${s}`} beat={votingBeat(room, s)} label={`Beat ${letter(s)}`} big />
             <div className="field">
-              <label htmlFor={`comment-${s}`}>A note for Beat {i === 0 ? 'A' : 'B'}’s creator</label>
+              <label htmlFor={`comment-${s}`}>A note for Beat {letter(s)}’s creator</label>
               <textarea id={`comment-${s}`} className="comment-input" rows={3} maxLength={280} disabled={!!pending} value={comments[s] ?? ''}
-                placeholder="What stood out? What feeling did it give you?"
+                placeholder="What stood out? Try “I felt…” or “One thing you could try…”"
                 onChange={e => setComments(current => ({ ...current, [s]: e.target.value }))} />
-              <span className="hint">{(comments[s] || '').length}/280 · {room.players[slot]?.comments?.[s] ? 'Previously saved; you can update it.' : 'Saves when you pick A or B.'}</span>
+              <span className="hint">{(comments[s] || '').length}/280 · {room.players[slot]?.comments?.[s] ? 'Previously saved; you can update it.' : 'Saves when you pick a beat.'}</span>
             </div>
             <button type="button" disabled={!!pending} className={`btn vote-pick ${picked === s ? 'vote-picked' : ''} ${pending?.slot === s ? 'vote-confirm' : ''}`} onClick={() => choose(s)}>
-              {picked === s ? '✓ Picked' : `Pick Beat ${i === 0 ? 'A' : 'B'}`}
+              {picked === s ? '✓ Picked' : `Pick Beat ${letter(s)}`}
             </button>
           </div>
         )).reduce<React.ReactNode[]>((acc, el, i) => (i === 0 ? [el] : [...acc, <span key="vs" className="vs" aria-hidden="true">VS</span>, el]), [])}
       </div>
-      {pending && <p className="ok" role="status">Beat {pending.slot === a ? 'A' : 'B'} selected. Saving your vote…</p>}
-      {voteError && <p className="error" role="alert">{voteError}</p>}
-      {viewIdx !== null && (
-        <div className="row" style={{ marginTop: 14, justifyContent: 'space-between' }}>
+      <div className="row" style={{ marginTop: 10, justifyContent: 'space-between', minHeight: 36 }}>
+        <span>
+          {pending && <span className="ok" role="status">Beat {letter(pending.slot)} selected. Saving your vote…</span>}
+          {voteError && <span className="error" role="alert">{voteError}</span>}
+        </span>
+        {viewIdx !== null && <span className="row">
           <button type="button" className="btn btn-ghost btn-sm" disabled={!!pending || idx === 0} onClick={() => setViewIdx(idx - 1)}>Previous</button>
           <button type="button" className="btn btn-ghost btn-sm" disabled={!!pending} onClick={() => setViewIdx(idx + 1 >= matchups.length ? null : idx + 1)}>Next</button>
-        </div>
-      )}
+        </span>}
+      </div>
     </section>
   );
+}
+
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th'}`;
+
+/** A submission on the leaderboard. Clicking it shows the voters’ comments underneath. */
+function Submission({ room, row, slot, open, onToggle, idPrefix, podium }: { room: RoomState; row: Standing; slot?: SlotId; open: boolean; onToggle: () => void; idPrefix: string; podium?: boolean }) {
+  const feedback = feedbackFor(room, row.slot);
+  const name = playerName(room, row.slot);
+  const commentsId = `${idPrefix}-comments-${row.slot}`;
+  return <article className={`submission ${podium ? 'submission-podium' : ''}`} data-me={row.slot === slot} data-open={open} onClick={onToggle}>
+    <div className="submission-top">
+      {!podium && <span className="pos">{row.rank}</span>}
+      <span className="row" style={{ gap: 6, minWidth: 0 }}><SeatChip room={room} slot={row.slot} />{row.slot === slot && <span className="hint">you</span>}</span>
+      <strong className="points">{row.points} pts</strong>
+    </div>
+    <div className="submission-player" onClick={e => e.stopPropagation()}><BeatPlayer id={`${idPrefix}-${row.slot}`} beat={votingBeat(room, row.slot)} label={`${name}’s beat`} /></div>
+    <button type="button" className="comments-toggle" aria-expanded={open} aria-controls={commentsId} onClick={e => { e.stopPropagation(); onToggle(); }}>
+      💬 {feedback.length ? `${feedback.length} comment${feedback.length === 1 ? '' : 's'}` : 'No comments'} · {open ? 'click to hide' : 'click to read'}
+    </button>
+    {open && <div id={commentsId} className="comments" onClick={e => e.stopPropagation()}>
+      {feedback.length ? feedback.map(note => <div key={note.author} className="comment">
+        <SeatChip room={room} slot={note.author} /><p className="feedback-text">{note.text}</p>
+      </div>) : <p className="hint" style={{ margin: 0 }}>No comments were left on this submission.</p>}
+    </div>}
+  </article>;
+}
+
+/** Podium for the top three, then everyone else. 100 points per matchup win. */
+export function Leaderboard({ room, slot, idPrefix = 'reveal' }: { room: RoomState; slot?: SlotId; idPrefix?: string }) {
+  const rows = standings(room);
+  const [open, setOpen] = useState<SlotId | null>(null);
+  const toggle = (s: SlotId) => setOpen(current => current === s ? null : s);
+  const top = rows.slice(0, 3);
+  const rest = rows.slice(3);
+  const order = [top[1], top[0], top[2]].filter(Boolean) as Standing[];
+  return <div className="leaderboard">
+    <div className="podium" style={{ gridTemplateColumns: `repeat(${order.length}, minmax(0, 1fr))` }}>
+      {order.map(row => {
+        // Ties share a place, so medals and stand heights follow the rank.
+        const place = Math.min(row.rank, 3);
+        return <div key={row.slot} className="podium-col" data-place={place}>
+          <Submission room={room} row={row} slot={slot} open={open === row.slot} onToggle={() => toggle(row.slot)} idPrefix={idPrefix} podium />
+          <div className="podium-stand"><span className="podium-medal" aria-hidden="true">{['🥇', '🥈', '🥉'][place - 1]}</span><span className="podium-place">{ordinal(row.rank)}</span></div>
+        </div>;
+      })}
+    </div>
+    {!!rest.length && <div className="rest-list">
+      {rest.map(row => <Submission key={row.slot} room={room} row={row} slot={slot} open={open === row.slot} onToggle={() => toggle(row.slot)} idPrefix={idPrefix} />)}
+    </div>}
+  </div>;
 }
 
 export function Reveal({ room, slot }: P) {
-  const rows = standings(room);
   return (
-    <section className="panel">
-      <div className="panel-head"><h2>Results</h2><span className="hint">Ranked by win percentage. Every beat has equal scheduled exposure; completed reviews may vary if someone hasn’t finished voting. Ties share a rank.</span></div>
-      <div className="stack">
-        {rows.map((r) => (
-          <div key={r.slot} className="rank" data-me={r.slot === slot}>
-            <span className="pos">{r.rank}</span>
-            <div className="stack" style={{ gap: 8 }}>
-              <span className="row" style={{ gap: 8 }}><SeatChip room={room} slot={r.slot} />{r.slot === slot && <span className="hint">you</span>}</span>
-              <BeatPlayer id={`reveal-${r.slot}`} beat={votingBeat(room, r.slot)} label={`${playerName(room, r.slot)}’s beat`} />
-            </div>
-            <span className="mono" style={{ fontFamily: 'var(--mono)' }}>{r.wins}/{r.judged} wins<br /><span className="hint">{r.judged}/{r.assigned} reviews</span></span>
-            <strong style={{ fontFamily: 'var(--mono)' }}>{r.judged ? `${Math.round(r.rate * 100)}%` : '—'}</strong>
-          </div>
-        ))}
-      </div>
-      <p className="hint" style={{ marginTop: 14 }}>Next: Flip Back. You’ll be paired with someone whose taste matches yours to finish each other’s beats.</p>
+    <section className="panel fill">
+      <div className="panel-head"><h2>Results</h2><span className="hint">Every matchup win is worth 100 points. Click a submission to read its comments.</span></div>
+      <div className="scroll-y"><Leaderboard room={room} slot={slot} /></div>
+      <p className="hint" style={{ margin: '10px 0 0' }}>Next: Flip Back. You’ll be paired with someone whose taste matches yours to finish each other’s beats.</p>
     </section>
   );
 }
 
-export function SubmissionFeedback({ room, slot }: { room: RoomState; slot?: SlotId }) {
-  if (PHASES.indexOf(room.phase) < PHASES.indexOf('reveal')) return null;
-  const creators = (room.voting || { slots: standings(room).map(row => row.slot) }).slots;
-  return <section className="panel">
-    <div className="panel-head"><h2>Comments on every submission</h2><span className="hint">Feedback from blind voting · visible to everyone after reveal</span></div>
-    <div className="stack">{creators.map(creator => {
-      const feedback = feedbackFor(room, creator);
-      return <article key={creator} className="card stack">
-        <h3>{playerName(room, creator)}’s submission{creator === slot ? ' · yours' : ''}</h3>
-        <BeatPlayer id={`feedback-${creator}`} beat={votingBeat(room, creator)} label={`${playerName(room, creator)}’s submission`} />
-        {feedback.length ? feedback.map(note => <div key={note.author} className="card stack">
-          <SeatChip room={room} slot={note.author} /><p className="feedback-text">{note.text}</p>
-        </div>) : <p className="hint">No comments were left on this submission.</p>}
-      </article>;
-    })}</div>
-  </section>;
-}
-
-function MatchCard({ room, slot, partner }: P & { partner: SlotId }) {
+function MatchLine({ room, slot, partner }: P & { partner: SlotId }) {
   const fit = tasteFit(room, slot, partner);
   const t = room.players[partner]?.taste;
-  return (
-    <section className="panel row" style={{ justifyContent: 'space-between', gap: 14 }}>
-      <div className="stack" style={{ gap: 6 }}>
-        <span className="hint" style={{ textTransform: 'uppercase', letterSpacing: '.6px', fontWeight: 600 }}>Your match</span>
-        <div className="row" style={{ gap: 10 }}><SeatChip room={room} slot={partner} />{t && <span>dropped <strong>{t.song}</strong></span>}</div>
-      </div>
-      <div className="row" style={{ gap: 6 }}>
-        <span className="hint">{fit.reasons.join(' · ') || 'No close overlap from the supplied tastes — a chance to try something new.'}</span>
-      </div>
-    </section>
-  );
+  return <span className="row" style={{ gap: 8 }}>
+    <span className="hint" style={{ textTransform: 'uppercase', letterSpacing: '.6px', fontWeight: 600 }}>Your match</span>
+    <SeatChip room={room} slot={partner} />
+    {t && <span className="hint">dropped <strong>{t.song}</strong></span>}
+    <span className="hint">· {fit.reasons.join(' · ') || 'A chance to try something new.'}</span>
+  </span>;
 }
 
 export function FlipBack({ room, store, slot }: PS) {
@@ -311,16 +326,14 @@ function FlipEditor({ room, store, slot, partner }: PS & { partner: SlotId }) {
   ) : (
     <><span className="edits" aria-live="polite">{edits} edits · unlimited</span>
       <button type="button" className="btn btn-ghost btn-sm" disabled={edits === 0} onClick={resetAll}>Undo all</button>
-      <button type="button" className="btn btn-dark" onClick={finish}>Done</button></>
+      <button type="button" className="btn btn-dark btn-sm" onClick={finish}>Done</button></>
   );
 
   return (
-    <>
-      <MatchCard room={room} slot={slot} partner={partner} />
-      <Studio playKey={`flip-${slot}`} beat={beat} onChange={onChange} canEdit={!done} actions={actions}
-        loops={[...battleSample(room).loops, ...bank.loops, ...Object.values(original.place).flatMap(bars => Object.values(bars)).map(id => LOOP_BY_ID[id]).filter(Boolean)]} loopsTitle={`Flip ${playerName(room, partner)}’s beat`}
-        loopsHint="Add your sounds to their beat. Unlimited edits — press Done when you’re ready." />
-    </>
+    <Studio playKey={`flip-${slot}`} beat={beat} onChange={onChange} canEdit={!done} actions={actions}
+      banner={<MatchLine room={room} slot={slot} partner={partner} />}
+      loops={[...battleSample(room).loops, ...bank.loops, ...Object.values(original.place).flatMap(bars => Object.values(bars)).map(id => LOOP_BY_ID[id]).filter(Boolean)]} loopsTitle={`Flip ${playerName(room, partner)}’s beat`}
+      loopsHint="Add your sounds to their beat. Press Done when you’re ready." />
   );
 }
 
@@ -342,7 +355,7 @@ export function TeamUp({ room, store, slot }: PS) {
   const answer = (v: boolean) => store.update({ [`players.${slot}.teamUp`]: v });
 
   return (
-    <>
+    <div className="col">
       <section className="panel">
         <div className="panel-head"><h2>Hear what you made together</h2></div>
         <div className="versus">
@@ -363,7 +376,7 @@ export function TeamUp({ room, store, slot }: PS) {
           </div>
         </div>
       </section>
-      <section className="panel big-center" style={{ padding: 28 }}>
+      <section className="panel big-center" style={{ padding: 22 }}>
         {mine === undefined || mine === null ? (
           <>
             <h1>Form a crew with {groupNames}?</h1>
@@ -377,12 +390,12 @@ export function TeamUp({ room, store, slot }: PS) {
           <><h1>Answer saved</h1><p>Waiting for your collaborators to answer.</p>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => store.update({ [`players.${slot}.teamUp`]: null })}>Change my answer</button></>
         ) : allYes ? (
-          <><h1>You, {groupNames}: a crew</h1><p>You all chose to collaborate again.</p></>
+          <><h1>You, {groupNames}: a crew</h1><p>You all chose to collaborate again. Your crew chat is in the chat bubble.</p></>
         ) : (
           <><h1>No crew this time</h1><p>Thanks for trying a collaboration together.</p></>
         )}
       </section>
-    </>
+    </div>
   );
 }
 

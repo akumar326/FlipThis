@@ -38,6 +38,8 @@ async function intercept(context, online) {
     await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
   });
   // Fonts are irrelevant to behavior and should not require outside networking.
+  // Spotify search needs server keys; a fixed Spotify result keeps this rehearsal offline.
+  await context.route('**/api/song-search**', route => route.fulfill({ json: { results: [{ provider: 'spotify', title: 'Frank Ocean – White Ferrari', url: 'https://open.spotify.com/track/2LMkwUfqC6S6s6qDVlEuzV', artist: 'Frank Ocean', trackTitle: 'White Ferrari' }] } }));
   await context.route('https://fonts.googleapis.com/**', route => route.abort());
   await context.route('https://fonts.gstatic.com/**', route => route.abort());
 }
@@ -65,6 +67,17 @@ async function join(page, link, name) {
   }
   await page.getByRole('heading', { name: `You’re in, ${name}.` }).waitFor();
 }
+async function openChat(page) {
+  await page.locator('.chat-launcher, .chat-dock').first().waitFor();
+  const launcher = page.locator('.chat-launcher');
+  if (await launcher.count()) await launcher.click();
+  await page.locator('.chat-dock').waitFor();
+}
+async function send(page, text, label = 'Your message') {
+  await openChat(page);
+  await page.getByLabel(label, { exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+}
 async function identity(page) { return page.evaluate(() => JSON.parse(sessionStorage.getItem('flipthis.session'))); }
 async function phase(host, label) { await host.getByRole('button', { name: `Next: ${label}`, exact: true }).click(); }
 async function main() {
@@ -76,8 +89,8 @@ async function main() {
     for (const page of [localHost, localPlayer]) page.on('pageerror', error => errors.push(error.message));
     const localLink = await create(localHost, 'Local practice');
     await join(localPlayer, localLink, 'Local Maya');
-    await localPlayer.getByLabel('Your message', { exact: true }).fill('Hello from local practice');
-    await localPlayer.getByRole('button', { name: 'Send to room' }).click();
+    await send(localPlayer, 'Hello from local practice');
+    await openChat(localHost);
     await localHost.getByText('Hello from local practice', { exact: true }).waitFor();
     const localIdentity = await identity(localPlayer);
     await localPlayer.reload();
@@ -100,14 +113,16 @@ async function main() {
       return response.status;
     }, { code: m.roomId, token: m.token });
     assert.equal(denied, 403);
-    await host.getByLabel('Your message', { exact: true }).fill('Welcome to the online lobby');
-    await host.getByRole('button', { name: 'Send to room' }).click();
+    await send(host, 'Welcome to the online lobby');
+    await openChat(maya);
     await maya.getByText('Welcome to the online lobby', { exact: true }).waitFor();
     // A third real identity supplies a playable three-person battle.
     const thirdResponse = await http.room(new Request(`${base}/api/lobbies/${m.roomId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'join', name: 'Sam' }) }), m.roomId);
     const third = (await thirdResponse.json()).session;
     await phase(host, 'Taste Drop');
-    await maya.getByLabel('Song', { exact: true }).fill('A favorite song');
+    await maya.getByLabel('Search for your favorite song', { exact: true }).fill('white ferrari');
+    await maya.getByRole('button', { name: 'Select Frank Ocean – White Ferrari', exact: true }).click();
+    await maya.locator('iframe.spotify-embed').waitFor();
     await maya.getByLabel('Vibe 1', { exact: true }).fill('quiet wonder');
     await maya.getByLabel('Vibe 2', { exact: true }).fill('shared joy');
     await maya.getByRole('button', { name: 'Drop it on the wall' }).click();
@@ -126,7 +141,7 @@ async function main() {
     const readyResponse = await http.room(new Request(`${base}/api/lobbies/${m.roomId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${third.token}` }, body: JSON.stringify({ patch: { [`players.${third.slot}.sampleReady`]: true } }) }), m.roomId);
     assert.equal(readyResponse.status, 200);
     await phase(host, 'Flip');
-    await maya.getByRole('heading', { name: 'Arrangement · 16 bars' }).waitFor();
+    await maya.getByRole('button', { name: 'Play beat', exact: true }).waitFor();
     await maya.locator('.sound-pill').first().click();
     await maya.getByRole('button', { name: /Place .* in Sample bar 1$/ }).click();
     await maya.getByRole('button', { name: /Place .* in Sample bar 2$/ }).click();
@@ -175,36 +190,46 @@ async function main() {
     await waitFor(() => host.getByRole('button', { name: 'Next: Vote', exact: true }).isEnabled(), 'three submissions');
     await phase(host, 'Vote');
     await maya.getByRole('heading', { name: /Matchup 1 of 1/ }).waitFor();
-    assert.equal(await maya.getByRole('heading', { name: 'Talk about the flips' }).count(), 0);
-    await maya.getByLabel('A note for Beat A’s creator').fill('This makes me feel hopeful.');
-    await maya.getByLabel('A note for Beat B’s creator').fill('I liked the contrast at the end.');
-    await maya.getByRole('button', { name: 'Pick Beat A', exact: true }).click();
+    assert.equal(await maya.locator('.chat-dock, .chat-launcher').count(), 0, 'chat is paused during blind voting');
+    const notes = maya.getByLabel(/^A note for Beat [A-Z]’s creator$/);
+    await notes.nth(0).fill('This makes me feel hopeful.');
+    await notes.nth(1).fill('I liked the contrast at the end.');
+    const letters = await maya.locator('.beat-letter').allInnerTexts();
+    assert.equal(letters.length, 2); assert.notEqual(letters[0], letters[1]);
+    await maya.getByRole('button', { name: `Pick Beat ${letters[0]}`, exact: true }).click();
     await maya.locator('.vote-confirm').waitFor();
     await maya.getByRole('heading', { name: 'All 1 votes in' }).waitFor();
     await phase(host, 'Reveal');
-    await rae.getByRole('heading', { name: 'Comments on every submission' }).waitFor();
+    await rae.getByRole('heading', { name: 'Results', exact: true }).waitFor();
+    assert.equal(await rae.locator('.comments').count(), 0, 'comments stay folded until a submission is clicked');
+    for (const toggle of await rae.locator('.comments-toggle').all()) await toggle.click();
     await waitFor(() => rae.getByText(/This makes me feel hopeful.|I liked the contrast at the end./).count().then(count => count > 0), 'revealed feedback');
-    await maya.getByRole('heading', { name: 'Talk about the flips' }).waitFor();
+    await openChat(maya);
     await maya.getByText('Welcome to the online lobby', { exact: true }).waitFor();
     await phase(host, 'Flip Back');
     await maya.getByRole('button', { name: 'Done', exact: true }).waitFor();
+    assert.equal(await maya.locator('.comments-toggle, .comments').count(), 0, 'no comments during Flip Back');
     for (let step = 1; step <= 6; step++) await maya.getByRole('button', { name: `Kick step ${step}`, exact: true }).click();
     await maya.getByText('6 edits · unlimited', { exact: true }).waitFor();
     await maya.getByRole('button', { name: 'Done', exact: true }).click();
     await waitFor(() => records.get(m.roomId).room.players[m.slot].flip?.done, 'remix save');
     await phase(host, 'Team Up');
     await maya.getByRole('button', { name: 'Yes, form a crew', exact: true }).click();
-    assert.equal(await maya.getByRole('heading', { name: 'Your crew chat', exact: true }).count(), 0);
+    assert.equal(await maya.getByRole('tab', { name: 'Your crew' }).count(), 0);
     await rae.getByRole('button', { name: 'Yes, form a crew', exact: true }).click();
     const teamResponse = await http.room(new Request(`${base}/api/lobbies/${m.roomId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${third.token}` }, body: JSON.stringify({ patch: { [`players.${third.slot}.teamUp`]: true } }) }), m.roomId);
     assert.equal(teamResponse.status, 200);
-    await maya.getByRole('heading', { name: 'Your crew chat', exact: true }).waitFor();
-    await maya.getByLabel('Message your crew', { exact: true }).fill('Let’s make another beat together');
-    await maya.getByRole('button', { name: 'Send to crew', exact: true }).click();
+    await openChat(maya);
+    await maya.getByRole('tab', { name: 'Your crew' }).click();
+    await send(maya, 'Let’s make another beat together', 'Message your crew');
+    await openChat(rae);
+    await rae.getByRole('tab', { name: /Your crew/ }).click();
     await rae.getByText('Let’s make another beat together', { exact: true }).waitFor();
     assert.equal(await host.getByText('Let’s make another beat together', { exact: true }).count(), 0);
     await phase(host, 'Crews');
     await rae.reload();
+    await openChat(rae);
+    await rae.getByRole('tab', { name: /Your crew/ }).click();
     await rae.getByText('Let’s make another beat together', { exact: true }).waitFor();
     assert.equal(await maya.getByRole('button', { name: 'What have you been listening to lately?' }).count(), 0);
     await host.getByRole('button', { name: 'New battle / reset', exact: true }).click();
@@ -215,7 +240,7 @@ async function main() {
     assert.equal(await host.getByLabel('Lobby invite link').inputValue(), link);
     await host.screenshot({ path: '/private/tmp/flipthis-online-lobby.png', fullPage: true });
     assert.deepEqual(errors, [], 'no uncaught browser exceptions');
-    console.log('PASS: three independent online browser identities, host-only controls, chat, taste, shared-sample readiness and reconnect, beat autosave and reload, 16-step layout, pause/resume and stop-to-start playback, balanced voting animation, public feedback on all submissions, unlimited remix, private trio chat and reconnect, and reset/reconnect.');
+    console.log('PASS: three independent online browser identities, host-only controls, chat, taste, shared-sample readiness and reconnect, beat autosave and reload, 16-step layout, pause/resume and stop-to-start playback, lettered blind voting, podium with click-to-open feedback, no comments during Flip Back, unlimited remix, private trio chat and reconnect, and reset/reconnect.');
     await hostContext.close(); await mayaContext.close(); await raeContext.close();
   } finally { await browser.close(); }
 }

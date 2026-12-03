@@ -1,24 +1,24 @@
 import type { SlotId } from './config';
 import type { PlayerState, Taste } from './types';
 
-const DEMO_TASTE_VERSION = 4;
-// Curated catalog links avoid network lookup failures while filling demo seats.
+const DEMO_TASTE_VERSION = 5;
+// Curated Spotify tracks avoid network lookup failures while filling demo seats.
 const DEMO_TASTES: Record<'p1' | 'p2' | 'p3' | 'p4', Taste> = {
   p1: {
     song: 'Frank Ocean – White Ferrari', tags: ['quiet longing', 'bittersweet memories'],
-    preview: { provider: 'apple', title: 'Frank Ocean – White Ferrari', url: 'https://music.apple.com/us/album/white-ferrari/1146195596?i=1146195725' },
+    preview: { provider: 'spotify', title: 'Frank Ocean – White Ferrari', url: 'https://open.spotify.com/track/2LMkwUfqC6S6s6qDVlEuzV', artist: 'Frank Ocean', trackTitle: 'White Ferrari' },
   },
   p2: {
     song: 'Daft Punk – One More Time', tags: ['shared euphoria', 'endless possibility'],
-    preview: { provider: 'youtube', title: 'Daft Punk – One More Time', url: 'https://www.youtube.com/watch?v=FGBhQbmPwH8' },
+    preview: { provider: 'spotify', title: 'Daft Punk – One More Time', url: 'https://open.spotify.com/track/0DiWol3AO6WpXZgp0goxAV', artist: 'Daft Punk', trackTitle: 'One More Time' },
   },
   p3: {
-    song: 'Nujabes – Feather', tags: ['inner peace', 'gentle optimism'],
-    preview: { provider: 'apple', title: 'Nujabes – Feather', url: 'https://music.apple.com/us/song/1445812701' },
+    song: 'Childish Gambino – Redbone', tags: ['inner peace', 'gentle optimism'],
+    preview: { provider: 'spotify', title: 'Childish Gambino – Redbone', url: 'https://open.spotify.com/track/3kxfsdsCpFgN412fpnW85Y', artist: 'Childish Gambino', trackTitle: 'Redbone' },
   },
   p4: {
     song: 'Paramore – Hard Times', tags: ['restless energy', 'defiant joy'],
-    preview: { provider: 'apple', title: 'Paramore – Hard Times', url: 'https://music.apple.com/us/album/after-laughter/1227049864?i=1227049868' },
+    preview: { provider: 'spotify', title: 'Paramore – Hard Times', url: 'https://open.spotify.com/track/0w5Bdu51Ka25Pf3hojsKHh', artist: 'Paramore', trackTitle: 'Hard Times' },
   },
 };
 

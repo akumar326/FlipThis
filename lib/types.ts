@@ -3,12 +3,18 @@ import type { BotProfile } from './bots';
 import type { SongPreview } from './songs';
 
 /** A beat is plain data so it can be synced, voted on and flipped. */
+export type DrumSteps = Record<DrumRow, number[]>;
 export interface Beat {
   /** lane -> zero-based arrangement bar index -> loop id */
   place: Record<LaneId, Record<string, string>>;
   drumOn: boolean[];
   kit: KitId;
-  steps: Record<DrumRow, number[]>;
+  /** Drum pattern A, used by every bar unless drumPattern says otherwise. */
+  steps: DrumSteps;
+  /** Optional extra drum patterns B–H. Absent for players who keep one pattern. */
+  patterns?: DrumSteps[];
+  /** Per-bar pattern index (0 = steps/A, n = patterns[n - 1]). Present only with extra patterns. */
+  drumPattern?: number[];
 }
 
 export interface Taste { song: string; tags: string[]; preview?: SongPreview }

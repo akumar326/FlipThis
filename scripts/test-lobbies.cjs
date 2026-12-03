@@ -62,7 +62,7 @@ async function main() {
   assert.equal((await call(code, 'POST', { action: 'chat', text: 'Hello creators!', battleId: first.room.battle.id }, own.token)).status, 200);
   assert.equal((await call(second.session.roomId, 'GET', null, second.session.token)).room.chat, undefined, 'rooms have independent conversations');
   assert.equal((await call(code, 'PATCH', { patch: { phase: 'taste' } }, host)).status, 200);
-  assert.equal((await call(code, 'PATCH', { patch: { [`players.${own.slot}.taste`]: { song: 'My favorite song', tags: ['quiet wonder', 'shared joy'] } } }, own.token)).status, 200);
+  assert.equal((await call(code, 'PATCH', { patch: { [`players.${own.slot}.taste`]: { song: 'My favorite song', tags: ['quiet wonder', 'shared joy'], preview: { provider: 'spotify', title: 'My favorite song', url: 'https://open.spotify.com/track/3U4isOIWM3VvDubwSI3y7a' } } } }, own.token)).status, 200);
   assert.equal((await call(code, 'POST', { action: 'chat', text: 'Wrong phase', battleId: first.room.battle.id }, own.token)).status, 400);
   assert.equal((await call(code, 'PATCH', { patch: { [`players.${own.slot}.submitted`]: true } }, own.token)).status, 403);
   assert.equal((await call(code, 'PATCH', { patch: { phase: 'sample' } }, host)).status, 200);

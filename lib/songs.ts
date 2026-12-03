@@ -41,15 +41,6 @@ function youtubeId(url: URL): string | null {
   return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
 
-export function linkedSong(value: string, title: string): SongPreview | null {
-  for (const provider of ['youtube', 'apple'] as const) {
-    const preview = { provider, title: title.trim(), url: value.trim() };
-    if (songEmbed(preview)) return preview;
-  }
-  return null;
-}
-
-
 export function spotifyTrackId(value: string): string | null {
   const text = value.trim();
   const uri = /^spotify:track:([A-Za-z0-9]{22})$/.exec(text);

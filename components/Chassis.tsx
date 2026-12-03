@@ -20,16 +20,17 @@ export function PhasePills({ phase }: { phase: Phase }) {
   );
 }
 
-/** The light body with a brand panel on the left and the black display on the right. */
+/** A compact top bar (brand + phase display) over a stage that fills the rest of the
+ * viewport, so each phase fits on one screen without page scrolling on laptops. */
 export function Chassis({ left, screen, children }: { left: React.ReactNode; screen: React.ReactNode; children: React.ReactNode }) {
   return (
     <main className="page">
       <div className="chassis">
-        <div className="topbar">
-          <div className="panel brandbox">{left}</div>
+        <header className="topbar">
+          <div className="brandbox">{left}</div>
           <div className="screen">{screen}</div>
-        </div>
-        {children}
+        </header>
+        <div className="stage">{children}</div>
       </div>
     </main>
   );

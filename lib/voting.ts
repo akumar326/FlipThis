@@ -56,6 +56,21 @@ export function createVoting(room: RoomState): VotingState {
   return { slots, beats, schedule };
 }
 
+function hash(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+/** Each eligible submission keeps one letter for the whole vote. The order is
+ * shuffled per battle so letters never reveal seat order. */
+export function submissionLetters(room: RoomState): Partial<Record<SlotId, string>> {
+  const slots = [...(room.voting?.slots || eligibleSlots(room))];
+  const battle = room.battle?.id || 'legacy';
+  slots.sort((a, b) => hash(`${battle}:${a}`) - hash(`${battle}:${b}`) || a.localeCompare(b));
+  return Object.fromEntries(slots.map((slot, i) => [slot, String.fromCharCode(65 + i)]));
+}
+
 export function votingBeat(room: RoomState, slot: SlotId): Beat {
   return normalizeBeat(room.voting?.beats[slot] || room.players[slot]?.beat);
 }

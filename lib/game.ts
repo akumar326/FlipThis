@@ -20,10 +20,12 @@ export function matchupsFor(room: RoomState, voter: SlotId): [SlotId, SlotId][] 
   return (room.voting || createVoting(room)).schedule[voter] || [];
 }
 
-export interface Standing { slot: SlotId; wins: number; judged: number; assigned: number; rate: number; points: number; rank: number }
+/** Every matchup win is worth this many points on the leaderboard. */
+export const POINTS_PER_WIN = 100;
+export interface Standing { slot: SlotId; wins: number; judged: number; assigned: number; points: number; rank: number }
 export function standings(room: RoomState): Standing[] {
   const voting = room.voting || createVoting(room);
-  const rows: Standing[] = voting.slots.map(slot => ({ slot, wins: 0, judged: 0, assigned: 0, rate: 0, points: 10, rank: 0 }));
+  const rows: Standing[] = voting.slots.map(slot => ({ slot, wins: 0, judged: 0, assigned: 0, points: 0, rank: 0 }));
   const byId = new Map(rows.map(r => [r.slot, r]));
   for (const voter of voting.slots) for (const [a, b] of voting.schedule[voter] || []) {
     const ra = byId.get(a), rb = byId.get(b);
@@ -34,9 +36,9 @@ export function standings(room: RoomState): Standing[] {
     ra.judged++; rb.judged++;
     byId.get(winner)!.wins++;
   }
-  for (const row of rows) { row.rate = row.judged ? row.wins / row.judged : 0; row.points = 10 + row.wins * 15; }
-  rows.sort((a, b) => Number(b.judged > 0) - Number(a.judged > 0) || b.rate - a.rate || SLOTS.findIndex(s => s.id === a.slot) - SLOTS.findIndex(s => s.id === b.slot));
-  rows.forEach((r, i) => { const previous = rows[i - 1]; r.rank = previous && previous.rate === r.rate && !!previous.judged === !!r.judged ? previous.rank : i + 1; });
+  for (const row of rows) row.points = row.wins * POINTS_PER_WIN;
+  rows.sort((a, b) => b.points - a.points || SLOTS.findIndex(s => s.id === a.slot) - SLOTS.findIndex(s => s.id === b.slot));
+  rows.forEach((r, i) => { const previous = rows[i - 1]; r.rank = previous && previous.points === r.points ? previous.rank : i + 1; });
   return rows;
 }
 

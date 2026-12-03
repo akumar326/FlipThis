@@ -1,9 +1,9 @@
 'use client';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { getEngine } from '@/lib/audio';
-import { cloneBeat, drumStepCount, resizeDrums } from '@/lib/beat';
+import { MAX_DRUM_PATTERNS, PATTERN_LETTERS, addPattern, cloneBeat, drumPatterns, drumStepCount, patternAt, removePattern, resizeDrums } from '@/lib/beat';
 import { BARS, DRUM_ROWS, KITS, LANES, LOOP_BY_ID, type DrumRow, type KitId, type LaneId, type LoopDef } from '@/lib/config';
-import type { Beat } from '@/lib/types';
+import type { Beat, DrumSteps } from '@/lib/types';
 import { loopLabel } from '@/lib/loopLabels';
 import peaks from '@/lib/peaks.json';
 import generatedPeaks from '@/lib/generatedPeaks.json';
@@ -11,6 +11,7 @@ import { playBeat, restartBeat, toggleStudioPlayback, stopAll, usePlayback, useP
 import { PlayIcon, PauseIcon, StopIcon } from './Icons';
 
 const PEAKS = { ...peaks, ...generatedPeaks } as Record<string, number[]>;
+const DRUM_LANE = { color: '#6E6A7C', tint: '#E7E5EE' };
 interface Props {
   playKey: string;
   beat: Beat;
@@ -18,12 +19,19 @@ interface Props {
   loops: LoopDef[];
   canEdit: boolean;
   actions?: React.ReactNode;
+  /** Optional one-line context shown above the transport (e.g. Flip Back partner). */
+  banner?: React.ReactNode;
   loopsTitle?: string;
   loopsHint?: string;
 }
-type Brush = { lane: LaneId; erase: boolean; id: string; pointer: number; visited: Set<number> };
+type Brush = { lane: LaneId | 'drums'; erase: boolean; id: string; pointer: number; visited: Set<number> };
 
-export function Studio({ playKey, beat, onChange, loops, canEdit, actions, loopsTitle = 'Your loops', loopsHint }: Props) {
+/** The pattern object at an index, for in-place edits on a cloned beat. */
+function patternRef(beat: Beat, index: number): DrumSteps {
+  return index === 0 ? beat.steps : beat.patterns![index - 1];
+}
+
+export function Studio({ playKey, beat, onChange, loops, canEdit, actions, banner, loopsTitle = 'Your loops', loopsHint }: Props) {
   const engine = getEngine();
   const latest = useRef(beat); latest.current = beat;
   const count = drumStepCount(beat);
@@ -35,7 +43,12 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, loops
   const { bar: liveBar, step: liveStep } = usePosition();
   const [selected, setSelected] = useState<Partial<Record<LaneId, string>>>({});
   const [dragId, setDragId] = useState<string | null>(null);
+  const [editingPattern, setEditingPattern] = useState(0);
   const brush = useRef<Brush | null>(null);
+  const patterns = drumPatterns(beat);
+  const multi = patterns.length > 1;
+  const current = Math.min(editingPattern, patterns.length - 1);
+  const currentRef = useRef(current); currentRef.current = current;
   const available = useMemo(() => {
     const ids = new Set([...loops.map(loop => loop.id), ...Object.values(beat.place).flatMap(bars => Object.values(bars))]);
     return [...ids].map(id => LOOP_BY_ID[id]).filter((loop): loop is LoopDef => !!loop);
@@ -51,6 +64,7 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, loops
     const next = cloneBeat(latest.current); fn(next);
     latest.current = next; onChange(next);
   };
+  const replaceBeat = (next: Beat) => { if (!canEdit) return; latest.current = next; onChange(next); };
   function writeCell(lane: LaneId, bar: number, id: string, erase: boolean) {
     if (!canEdit || (!erase && LOOP_BY_ID[id]?.lane !== lane)) return;
     const existing = latest.current.place[lane][String(bar)];
@@ -59,14 +73,29 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, loops
     const label = LANES.find(item => item.id === lane)!.label;
     setStatus(erase ? `Cleared ${label} bar ${bar + 1}.` : `Added ${LOOP_BY_ID[id].name} to ${label} bar ${bar + 1}.`);
   }
+  /** Turns drums on in a bar with a pattern, or off. */
+  function writeDrum(bar: number, pattern: number, erase: boolean) {
+    if (!canEdit) return;
+    const b = latest.current;
+    const on = b.drumOn[bar], same = patternAt(b, bar) === pattern;
+    if ((erase && !on) || (!erase && on && same)) return;
+    edit(next => {
+      next.drumOn[bar] = !erase;
+      if (!erase && next.drumPattern) next.drumPattern[bar] = pattern;
+    });
+    setStatus(erase ? `Drums off in bar ${bar + 1}.` : `Drum pattern ${PATTERN_LETTERS[pattern]} in bar ${bar + 1}.`);
+  }
   function toggleCell(lane: LaneId, bar: number) {
     const sound = selectedSound(lane);
     if (sound) writeCell(lane, bar, sound.id, !!latest.current.place[lane][String(bar)]);
   }
-  function paint(lane: LaneId, bar: number, pointer: number) {
+  const drumErases = (bar: number) => latest.current.drumOn[bar] && patternAt(latest.current, bar) === currentRef.current;
+  function paint(lane: LaneId | 'drums', bar: number, pointer: number) {
     const stroke = brush.current;
     if (!stroke || stroke.lane !== lane || stroke.pointer !== pointer || stroke.visited.has(bar)) return;
-    stroke.visited.add(bar); writeCell(lane, bar, stroke.id, stroke.erase);
+    stroke.visited.add(bar);
+    if (lane === 'drums') writeDrum(bar, Number(stroke.id), stroke.erase);
+    else writeCell(lane, bar, stroke.id, stroke.erase);
   }
   const paintRef = useRef(paint); paintRef.current = paint;
   useEffect(() => {
@@ -74,7 +103,7 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, loops
     const move = (event: PointerEvent) => {
       if (!brush.current || event.pointerType !== 'touch') return;
       const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-arrangement-lane]');
-      if (target) paintRef.current(target.dataset.arrangementLane as LaneId, Number(target.dataset.bar), event.pointerId);
+      if (target) paintRef.current(target.dataset.arrangementLane as LaneId | 'drums', Number(target.dataset.bar), event.pointerId);
     };
     window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end); window.addEventListener('blur', end);
     window.addEventListener('pointermove', move);
@@ -96,8 +125,8 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, loops
     return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true); window.removeEventListener('blur', blur); };
   }, []);
   const toggleStep = async (row: DrumRow, i: number) => {
-    const on = !latest.current.steps[row][i];
-    edit(next => { next.steps[row][i] = on ? 1 : 0; });
+    const on = !patternRef(latest.current, current)[row][i];
+    edit(next => { patternRef(next, current)[row][i] = on ? 1 : 0; });
     if (on && canEdit) { await engine.unlock(); engine.hit(latest.current.kit, row); }
   };
   const pickKit = async (kit: KitId) => {
@@ -105,25 +134,41 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, loops
     edit(next => { next.kit = kit; });
     if (canEdit) { await engine.unlock(); engine.hit(kit, 'kick'); }
   };
-  const loadGroove = () => edit(next => { const groove = KITS.find(kit => kit.id === next.kit)!.groove; for (const row of DRUM_ROWS) next.steps[row.id] = Array.from({ length: count }, (_, i) => count === 8 ? groove[row.id][i] : i % 2 === 0 ? groove[row.id][i / 2] : 0); });
-  const clearDrums = () => edit(next => { for (const row of DRUM_ROWS) next.steps[row.id] = Array(count).fill(0); });
+  const loadGroove = () => edit(next => { const groove = KITS.find(kit => kit.id === next.kit)!.groove; const target = patternRef(next, current); for (const row of DRUM_ROWS) target[row.id] = Array.from({ length: count }, (_, i) => count === 8 ? groove[row.id][i] : i % 2 === 0 ? groove[row.id][i / 2] : 0); });
+  const clearDrums = () => edit(next => { const target = patternRef(next, current); for (const row of DRUM_ROWS) target[row.id] = Array(count).fill(0); });
+  const newPattern = () => {
+    if (!canEdit || patterns.length >= MAX_DRUM_PATTERNS) return;
+    const added = addPattern(latest.current, current);
+    replaceBeat(added.beat); setEditingPattern(added.index);
+    setStatus(`Pattern ${PATTERN_LETTERS[added.index]} is a copy of ${PATTERN_LETTERS[current]}. Edit it below, then click drum bars to place it.`);
+  };
+  const deletePattern = () => {
+    if (!canEdit || !multi) return;
+    replaceBeat(removePattern(latest.current, current)); setEditingPattern(Math.max(0, current - 1));
+    setStatus(`Deleted pattern ${PATTERN_LETTERS[current]}. Its bars now play pattern A.`);
+  };
   const hasPlaced = Object.values(beat.place).some(bars => Object.keys(bars).length);
+  const editingSteps = patterns[current];
 
-  return (<>
-    <section className="panel" aria-label="Beat studio">
-      <div className="panel-head studio-transport">
+  return (
+    <section className="panel studio" aria-label="Beat studio">
+      {banner && <div className="studio-banner">{banner}</div>}
+      <div className="studio-transport">
         <div className="row">
           <button type="button" className={`btn ${playing ? 'btn-dark' : 'btn-primary'} btn-play`} onClick={toggleTransport} aria-label={active ? 'Stop beat' : 'Play beat'} aria-pressed={playing}>{active ? <StopIcon /> : <PlayIcon />}</button>
-          <button type="button" className="btn btn-ghost" disabled={!active} onClick={() => toggleStudioPlayback(playKey, latest.current)} aria-label={paused ? 'Resume beat' : 'Pause beat'}>{paused ? <PlayIcon /> : <PauseIcon />}</button>
-          <button type="button" className="btn btn-ghost" onClick={stopAll} aria-label="Stop beat and return to start"><StopIcon /></button>
-          <button type="button" className="btn btn-ghost" onClick={() => restartBeat(playKey, latest.current)}>⟲ From bar 1</button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={!active} onClick={() => toggleStudioPlayback(playKey, latest.current)} aria-label={paused ? 'Resume beat' : 'Pause beat'}>{paused ? <PlayIcon /> : <PauseIcon />}</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={stopAll} aria-label="Stop beat and return to start"><StopIcon /></button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => restartBeat(playKey, latest.current)}>⟲ From bar 1</button>
           <span className="hint"><kbd>Space</kbd> play / stop</span>
           <span className="chip-mono" role="status">{paused ? 'Paused' : playing ? 'Playing' : 'Ready'} · Bar {active && liveBar >= 0 ? liveBar + 1 : 1}/{BARS}</span>
         </div>
         <div className="row">{actions}</div>
       </div>
-      <div className="panel-head"><h2>Arrangement · {BARS} bars</h2><span className="hint">{loopsTitle}{loopsHint ? ` · ${loopsHint}` : ''}</span></div>
-      {!canEdit ? <p className="hint">Submitted · Keep editing to change your beat.</p> : !hasPlaced && !status ? <p className="banner studio-howto">1 Tap a sound on the left of a row to hear it and pick it. 2 Click a grid box to drop it in — or click and drag across the row to fill several bars. Click a filled box to remove it. 3 Build a drum loop below, then press Space to listen.</p> : <p className="hint" role="status">{status || 'Click a filled box to remove it, or drag across a row to paint.'}</p>}
+      <div className="studio-status">
+        <strong>{loopsTitle}</strong>
+        {!canEdit ? <span className="hint">Submitted · Keep editing to change your beat.</span>
+          : <span className="hint" role="status">{status || (hasPlaced ? 'Click a filled box to remove it, or drag across a row to paint.' : 'Tap a sound to hear and pick it, then click or drag across the grid to place it.')}{!status && loopsHint ? ` · ${loopsHint}` : ''}</span>}
+      </div>
       <div className="scroll-x arrangement" style={{ '--arrangement-bars': BARS } as CSSProperties}>
         <div className="grid-row"><div className="lane-sounds sounds-heading">Sounds · tap to hear</div>{Array.from({ length: BARS }, (_, bar) => <div key={bar} className="bar-head" data-live={active && liveBar === bar}>{bar + 1}</div>)}</div>
         {LANES.map(lane => {
@@ -136,7 +181,6 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, loops
                 onDragStart={event => { setDragId(loop.id); event.dataTransfer.setData('text/plain', loop.id); event.dataTransfer.effectAllowed = 'copy'; }} onDragEnd={() => setDragId(null)}>
                 <span>{loopLabel(loop)}</span><span className="mini-wave" aria-hidden="true">{(PEAKS[loop.id] || []).filter((_, i) => i % 3 === 0).map((value, i) => <i key={i} style={{ height: `${Math.max(12, value * 100)}%` }} />)}</span>
               </button>)}</div>
-              <span className="hint selected-sound">{chosen?.name || 'No sounds in this lane'}</span>
             </div>
             {Array.from({ length: BARS }, (_, bar) => {
               const id = beat.place[lane.id][String(bar)], def = id ? LOOP_BY_ID[id] : undefined;
@@ -160,37 +204,68 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, loops
             })}
           </div>;
         })}
-        <div className="grid-row" role="group" aria-label="Drums on or off per bar"><div className="lane-sounds lane-label">Drums</div>{beat.drumOn.map((on, bar) => <button key={bar} type="button" className="pad" disabled={!canEdit} data-live={active && liveBar === bar} aria-pressed={on} aria-label={`Drums in bar ${bar + 1}`} onClick={() => edit(next => { next.drumOn[bar] = !next.drumOn[bar]; })}><span className={on ? 'on' : 'off'} style={on ? { background: 'var(--ink)' } : undefined} /></button>)}</div>
+        <div className="grid-row sound-row" role="group" aria-label="Drums per bar">
+          <div className="lane-sounds" style={{ '--lane-color': DRUM_LANE.color, '--lane-tint': DRUM_LANE.tint } as CSSProperties}>
+            <strong className="lane-label"><span className="dot" style={{ background: 'var(--ink)' }} />Drums</strong>
+            {multi && <div className="sound-pills" role="group" aria-label="Drum patterns">{patterns.map((_, i) => <button key={i} type="button" className="sound-pill pattern-pill" draggable={canEdit} aria-pressed={current === i}
+              aria-label={`Select drum pattern ${PATTERN_LETTERS[i]}`} title={`Pattern ${PATTERN_LETTERS[i]} · click to edit and place, or drag onto a bar`}
+              onClick={() => setEditingPattern(i)}
+              onDragStart={event => { setDragId(`pattern:${i}`); event.dataTransfer.setData('text/plain', `pattern:${i}`); event.dataTransfer.effectAllowed = 'copy'; }} onDragEnd={() => setDragId(null)}>{PATTERN_LETTERS[i]}</button>)}</div>}
+          </div>
+          {beat.drumOn.map((on, bar) => {
+            const index = patternAt(beat, bar);
+            return <button key={bar} type="button" className="arrangement-cell drum-cell" data-arrangement-lane="drums" data-bar={bar} data-filled={on} data-live={active && liveBar === bar} data-editing={multi && on && index === current}
+              style={{ '--lane-color': DRUM_LANE.color, '--lane-tint': DRUM_LANE.tint } as CSSProperties} disabled={!canEdit} aria-pressed={on}
+              aria-label={on ? `Drums in bar ${bar + 1}${multi ? `, pattern ${PATTERN_LETTERS[index]}` : ''}` : `Drums off in bar ${bar + 1}`}
+              title={on ? `Bar ${bar + 1}${multi ? ` · pattern ${PATTERN_LETTERS[index]}` : ''} · click to ${multi && index !== current ? `switch to ${PATTERN_LETTERS[current]}` : 'turn off'}` : `Bar ${bar + 1} · click to add drums`}
+              onPointerDown={event => {
+                if (event.button !== 0 || !canEdit) return;
+                event.preventDefault(); event.currentTarget.focus({ preventScroll: true });
+                try { event.currentTarget.releasePointerCapture(event.pointerId); } catch {}
+                brush.current = { lane: 'drums', erase: drumErases(bar), id: String(current), pointer: event.pointerId, visited: new Set() };
+                paint('drums', bar, event.pointerId);
+              }}
+              onPointerEnter={event => { if (event.buttons & 1 || event.pointerType === 'touch') paint('drums', bar, event.pointerId); }}
+              onClick={event => { if (event.detail === 0) writeDrum(bar, current, drumErases(bar)); }}
+              onDragOver={event => { if (canEdit && dragId?.startsWith('pattern:')) event.preventDefault(); }}
+              onDrop={event => { event.preventDefault(); const dropped = event.dataTransfer.getData('text/plain') || dragId || ''; if (dropped.startsWith('pattern:')) writeDrum(bar, Number(dropped.slice(8)), false); setDragId(null); }}>
+              {on ? (multi ? PATTERN_LETTERS[index] : '●') : '+'}
+            </button>;
+          })}
+        </div>
       </div>
-    </section>
-      <section className="panel drums" aria-label="Drums">
+      <div className="drums" aria-label="Drums">
         <div className="kits">
-          <h2 style={{ fontSize: 15 }}>Drum kit</h2>
+          <h2>Drum kit</h2>
           <div className="kit-grid">
-            {KITS.map((k, i) => (
+            {KITS.map((k) => (
               <button key={k.id} type="button" className="kit" aria-pressed={beat.kit === k.id} disabled={!canEdit} onClick={() => pickKit(k.id)}>
-                <span className="num">{i + 1}</span><span className="nm">{k.label}</span><span className="led" aria-hidden="true" />
+                <span className="nm">{k.label}</span><span className="led" aria-hidden="true" />
               </button>
             ))}
           </div>
-          <div className="row" style={{ flexWrap: 'nowrap' }}>
-            <button type="button" className="btn btn-ghost btn-sm grow" disabled={!canEdit} onClick={clearDrums}>Clear</button>
-            <button type="button" className="btn btn-ghost btn-sm grow" disabled={!canEdit} onClick={loadGroove}>Kit groove</button>
-          </div>
         </div>
-        <div className="vdivider" aria-hidden="true" />
-        <div className="seq" style={{ '--drum-steps': count, '--drum-gap': count === 16 ? '4px' : '8px' } as CSSProperties}>
-          <div className="panel-head" style={{ marginBottom: 8 }}>
-            <h2>Drum loop · {count} steps</h2>
-            <div className="row" role="group" aria-label="Drum resolution">{([8, 16] as const).map(n => <button key={n} type="button" className={`btn btn-sm ${count === n ? 'btn-dark' : 'btn-ghost'}`} aria-pressed={count === n} disabled={!canEdit} onClick={() => onChange(resizeDrums(beat, n))}>{n} steps</button>)}</div>
-            <span className="hint">Tap steps to build one bar of drums. It repeats in every bar where Drums is on above. Try Kit groove for a starting pattern.</span>
+        <div className="seq" style={{ '--drum-steps': count, '--drum-gap': count === 16 ? '4px' : '6px' } as CSSProperties}>
+          <div className="seq-head">
+            <h2>{multi ? `Drum pattern ${PATTERN_LETTERS[current]}` : 'Drum loop'} · {count} steps</h2>
+            {multi && <div className="row pattern-tabs" role="group" aria-label="Pattern to edit">{patterns.map((_, i) => <button key={i} type="button" className={`btn btn-sm ${current === i ? 'btn-dark' : 'btn-ghost'}`} aria-pressed={current === i} onClick={() => setEditingPattern(i)} aria-label={`Edit pattern ${PATTERN_LETTERS[i]}`}>{PATTERN_LETTERS[i]}</button>)}</div>}
+            <div className="row">
+              {([8, 16] as const).map(n => <button key={n} type="button" className={`btn btn-sm ${count === n ? 'btn-dark' : 'btn-ghost'}`} aria-pressed={count === n} disabled={!canEdit} onClick={() => onChange(resizeDrums(beat, n))}>{n} steps</button>)}
+              <button type="button" className="btn btn-ghost btn-sm" disabled={!canEdit} onClick={loadGroove}>Kit groove</button>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={!canEdit} onClick={clearDrums}>Clear</button>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={!canEdit || patterns.length >= MAX_DRUM_PATTERNS} onClick={newPattern} title={`Copy this pattern as a variation (up to ${MAX_DRUM_PATTERNS})`}>+ New pattern</button>
+              {multi && <button type="button" className="btn btn-ghost btn-sm" disabled={!canEdit} onClick={deletePattern}>Delete {PATTERN_LETTERS[current]}</button>}
+            </div>
           </div>
+          <span className="hint seq-hint">{multi
+            ? `Editing ${PATTERN_LETTERS[current]}. Click Drums bars above to place it, or drag a pattern letter onto a bar. ${patterns.length}/${MAX_DRUM_PATTERNS} patterns.`
+            : 'One bar of drums that repeats wherever Drums is on above. Want a fill or a switch-up? Add a new pattern.'}</span>
           {DRUM_ROWS.map((r) => (
             <div key={r.id} className="seq-row" role="group" aria-label={r.label}>
               <div className="lane-label">{r.label}</div>
-              {beat.steps[r.id].map((v, i) => (
-                <button key={i} type="button" className="pad pad-lg" disabled={!canEdit}
-                  data-live={active && liveStep === i && beat.drumOn[liveBar]} data-beat={i % 4 === 0}
+              {editingSteps[r.id].map((v, i) => (
+                <button key={i} type="button" className="pad" disabled={!canEdit}
+                  data-live={active && liveStep === i && beat.drumOn[liveBar] && patternAt(beat, liveBar) === current} data-beat={i % 4 === 0}
                   aria-pressed={!!v} aria-label={`${r.label} step ${i + 1}`} onClick={() => toggleStep(r.id, i)}>
                   <span className={v ? 'on' : 'off'} style={v ? { background: r.color } : undefined} />
                 </button>
@@ -198,7 +273,7 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, loops
             </div>
           ))}
         </div>
-      </section>
-    </>
+      </div>
+    </section>
   );
 }

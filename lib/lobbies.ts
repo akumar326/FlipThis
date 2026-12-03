@@ -1,6 +1,6 @@
 import { PHASES, SLOTS, KITS, LANES, DRUM_ROWS, LOOP_BY_ID, type SlotId } from './config';
 import { newBattleRoom, battleSample } from './battle';
-import { normalizeBeat, canSubmit, loopIdsIn } from './beat';
+import { normalizeBeat, canSubmit, loopIdsIn, MAX_DRUM_PATTERNS } from './beat';
 import { automaticPairs, everyoneSampleReady, normalizeTags, pairKey, botVotes, botComments } from './game';
 import { createVoting } from './voting';
 import { playerBank } from './packs';
@@ -69,10 +69,14 @@ function setPath(object: Record<string, unknown>, path: string, value: unknown) 
 function isObject(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 function checkBeat(value: unknown, room: RoomState, slot: SlotId, remix = false): Beat {
   if (!isObject(value) || !KITS.some(k => k.id === value.kit) || !isObject(value.place) || !isObject(value.steps) || !Array.isArray(value.drumOn) || value.drumOn.length !== 16 || value.drumOn.some(v => typeof v !== 'boolean')) throw new LobbyError('Invalid beat data.');
-  if (Object.keys(value).some(key => !['place', 'kit', 'drumOn', 'steps'].includes(key)) || Object.keys(value.place).some(key => !LANES.some(lane => lane.id === key)) || Object.keys(value.steps).some(key => !DRUM_ROWS.some(row => row.id === key))) throw new LobbyError('Invalid beat fields.');
+  if (Object.keys(value).some(key => !['place', 'kit', 'drumOn', 'steps', 'patterns', 'drumPattern'].includes(key)) || Object.keys(value.place).some(key => !LANES.some(lane => lane.id === key)) || Object.keys(value.steps).some(key => !DRUM_ROWS.some(row => row.id === key))) throw new LobbyError('Invalid beat fields.');
   const steps = value.steps;
   const count = Array.isArray(steps.kick) ? steps.kick.length : 0;
-  if (![8, 16].includes(count) || DRUM_ROWS.some(r => !Array.isArray(steps[r.id]) || (steps[r.id] as unknown[]).length !== count || (steps[r.id] as unknown[]).some(v => v !== 0 && v !== 1))) throw new LobbyError('Drum patterns need 8 or 16 steps.');
+  const extra = value.patterns === undefined ? [] : value.patterns;
+  if (!Array.isArray(extra) || extra.length > MAX_DRUM_PATTERNS - 1) throw new LobbyError(`Use at most ${MAX_DRUM_PATTERNS} drum patterns.`);
+  const validPattern = (pattern: unknown) => isObject(pattern) && Object.keys(pattern).every(key => DRUM_ROWS.some(row => row.id === key)) && DRUM_ROWS.every(r => Array.isArray(pattern[r.id]) && (pattern[r.id] as unknown[]).length === count && (pattern[r.id] as unknown[]).every(v => v === 0 || v === 1));
+  if (![8, 16].includes(count) || ![steps, ...extra].every(validPattern)) throw new LobbyError('Drum patterns need 8 or 16 steps.');
+  if (value.drumPattern !== undefined && (!Array.isArray(value.drumPattern) || value.drumPattern.length !== 16 || value.drumPattern.some(v => !Number.isInteger(v) || v < 0 || v > extra.length))) throw new LobbyError('Invalid drum pattern placement.');
   const allowed = new Set([...battleSample(room).loops, ...playerBank(room.players[slot], slot, room).loops].map(l => l.id));
   if (remix) {
     const partner = room.pairs?.[slot];
@@ -92,6 +96,7 @@ function validatePlayerPatch(room: RoomState, slot: SlotId, path: string, value:
   if (field === 'name') { cleanName(value); return; }
   if (field === 'taste' && room.phase === 'taste' && isObject(value)) {
     if (Object.keys(value).some(key => !['song', 'tags', 'preview'].includes(key)) || typeof value.song !== 'string' || !value.song.trim() || value.song.length > 100 || !Array.isArray(value.tags) || value.tags.length !== 2 || value.tags.some(t => typeof t !== 'string' || t.length > 30) || normalizeTags(value.tags).length !== 2) throw new LobbyError('Add a song and two distinct vibe tags.');
+    if (!isObject(value.preview) || value.preview.provider !== 'spotify') throw new LobbyError('Pick your song from the Spotify search.');
     if (value.preview && (!isObject(value.preview) || Object.keys(value.preview).some(key => !['provider', 'title', 'url', 'audio', 'art', 'artist', 'trackTitle', 'genre'].includes(key)) || typeof value.preview.title !== 'string' || value.preview.title.length > 200 || typeof value.preview.url !== 'string' || value.preview.url.length > 2000 || !songEmbed(value.preview as never) || (value.preview.audio !== undefined && !allowedSongMedia(value.preview.audio, 'audio')) || (value.preview.art !== undefined && !allowedSongMedia(value.preview.art, 'art')) || ['artist', 'trackTitle', 'genre'].some(key => value.preview && isObject(value.preview) && value.preview[key] !== undefined && (typeof value.preview[key] !== 'string' || (value.preview[key] as string).length > (key === 'genre' ? 100 : 200))))) throw new LobbyError('Invalid song preview.');
     return;
   }

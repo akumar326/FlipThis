@@ -7,7 +7,7 @@ function roomFrom(tastes) {
   return { battle: { id: 'matching-rehearsal' }, phase: 'taste', phaseEndsAt: null, updatedAt: 0, pairs: null,
     players: Object.fromEntries(tastes.map((taste, i) => [`p${i + 1}`, { name: `Creator ${i + 1}`, joinedAt: 1, taste }])) };
 }
-const song = (artist, genre, title = 'First song') => ({ song: `${artist} – ${title}`, tags: ['unmapped purple', 'unmapped silver'], preview: { provider: 'apple', title: `${artist} – ${title}`, url: 'https://music.apple.com/us/song/123456', artist, genre, trackTitle: title } });
+const song = (artist, genre, title = 'First song') => ({ song: `${artist} – ${title}`, tags: ['unmapped purple', 'unmapped silver'], preview: { provider: 'spotify', title: `${artist} – ${title}`, url: 'https://open.spotify.com/track/3U4isOIWM3VvDubwSI3y7a', artist, genre, trackTitle: title } });
 let room = roomFrom([
   { song: 'A – One', tags: ['dreamy', 'chill'] }, { song: 'B – Two', tags: ['hype', 'wild'] },
   { song: 'C – Three', tags: ['ethereal', 'relaxed'] }, { song: 'D – Four', tags: ['energetic', 'intense'] },
@@ -78,7 +78,7 @@ assert.equal(collaborationGroups({ ...large, pairs: odd }).filter(group => group
 let record = createLobbyRecord('ABCDEF', 'Matching', 'Host', 'host');
 for (let i = 0; i < 4; i++) record = joinLobbyRecord(record, `Person ${i}`, `person${i}`).record;
 record = updateLobbyRecord(record, 'host', { phase: 'taste' });
-for (let i = 0; i < 4; i++) record = updateLobbyRecord(record, `person${i}`, { [`players.p${i + 1}.taste`]: tastes[i] });
+for (let i = 0; i < 4; i++) record = updateLobbyRecord(record, `person${i}`, { [`players.p${i + 1}.taste`]: { ...tastes[i], preview: { provider: 'spotify', title: tastes[i].song, url: 'https://open.spotify.com/track/3U4isOIWM3VvDubwSI3y7a' } } });
 const before = automaticPairs(record.room);
 record = updateLobbyRecord(record, 'host', { phase: 'flipback', pairs: { p1: 'p2', p2: 'p1', p3: 'p4', p4: 'p3' } });
 assert.deepEqual(record.room.pairs, before, 'server applies the actual matcher when Flip Back begins');

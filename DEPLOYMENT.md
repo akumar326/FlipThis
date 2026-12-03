@@ -35,6 +35,17 @@ Quote the private key and preserve its escaped `\n` newlines, including the BEGI
 
 Reference: [Firebase server SDK setup](https://firebase.google.com/docs/admin/setup).
 
+## 3b. Spotify song search for Taste Drop
+
+Taste Drop searches Spotify and saves the exact track the player selects, so every song on the taste wall is a Spotify embed. Search uses Spotify's official Web API with the Client Credentials flow (no player sign-in).
+
+1. Sign in at https://developer.spotify.com/dashboard with a Spotify account that has **Premium**. Since February 2026, Development Mode apps only work while the owner's Premium subscription is active ([Spotify announcement](https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security)). The developer app itself is free; do not add any paid plan.
+2. **Create app**. Any name/description; Redirect URI can be `http://127.0.0.1:3000` (unused). Tick **Web API**.
+3. Open the app's **Settings** and copy the **Client ID** and **Client secret**.
+4. Put them in `.env.local` as `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`, and add the same two values to Vercel (Production). Never use a `NEXT_PUBLIC_` prefix.
+
+Without these keys, the search box explains that Spotify search isn't set up and players cannot drop a song. Development Mode limits each search to 10 results; the app asks for 6. Matching uses the selected artist and, when Spotify provides it, the artist's genres.
+
 ## 4. Verify before publishing
 
 Use Node 22 LTS (configured in `package.json` for hosting):
@@ -57,7 +68,7 @@ After the real Firebase test passes, start the local app with those credentials 
 
 1. Push the tested source to the existing GitHub repository on the intended deployment branch.
 2. In your personal Vercel dashboard, **Add New → Project → Import Git Repository** for `JeremyChen212/FlipThis`. Framework: **Next.js**. Node: **22.x**. Install: `npm ci`. Build: `npm run build`.
-3. Add the three server-only environment values from step 3 to Vercel. For the private key value in the dashboard, paste the full value with its actual newlines (the server also accepts escaped newlines).
+3. Add the three server-only Firebase values from step 3, plus the two Spotify values from step 3b, to Vercel. For the private key value in the dashboard, paste the full value with its actual newlines (the server also accepts escaped newlines).
 4. Deploy on **Hobby**, without a trial, billing account, upgrade, custom paid domain, Firebase Hosting, Cloud Functions, or storage add-ons.
 5. Open the HTTPS address, create a lobby, and share its six-character code or invite URL. Check that unauthenticated classmates can reach the landing page: Vercel Deployment Protection must not require classmates to sign into Vercel for the production address.
 6. Test three separate devices: join, refresh/reconnect, exchange chat, submit, vote, reveal feedback, remix, and form a crew. Check that a player cannot open the host panel or issue a host-only API action.

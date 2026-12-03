@@ -1,8 +1,8 @@
-// Local practice only; real public Spotify metadata, no Firebase writes/deployment.
+// Local practice only; Spotify search is mocked (it needs server keys), embeds are real. No Firebase writes/deployment.
 const { chromium, expect } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const base = process.env.FLIPTHIS_QA_URL || 'http://127.0.0.1:3000';
-const spotify = 'https://open.spotify.com/track/3U4isOIWM3VvDubwSI3y7a';
+const results = [{ provider: 'spotify', title: 'John Legend – All of Me', url: 'https://open.spotify.com/track/3U4isOIWM3VvDubwSI3y7a', artist: 'John Legend', trackTitle: 'All of Me', genre: 'pop soul' }];
 const cell = (page, lane, bar) => page.locator(`[data-arrangement-lane="${lane}"][data-bar="${bar - 1}"]`);
 async function paint(page, lane, first, last) {
   const start = cell(page, lane, first); await start.scrollIntoViewIfNeeded();
@@ -18,6 +18,7 @@ async function main() {
   try {
     const context = await browser.newContext();
     await context.route('**/api/lobbies', route => route.fulfill({ json: { online: false } }));
+    await context.route('**/api/song-search**', route => route.fulfill({ json: { results } }));
     await context.route('https://fonts.googleapis.com/**', route => route.abort());
     await context.route('https://fonts.gstatic.com/**', route => route.abort());
     const host = await context.newPage(), player = await context.newPage(), peer = await context.newPage();
@@ -35,34 +36,37 @@ async function main() {
       await page.getByRole('heading', { name: `You’re in, ${name}.` }).waitFor();
       await page.getByRole('heading', { name: 'How a battle works' }).waitFor();
     }
+    await player.getByRole('button', { name: /^Open chat/ }).click();
     await player.getByLabel('Your message', { exact: true }).fill('hello');
     await player.getByLabel('Your message', { exact: true }).press('Space');
     assert.equal(await player.getByLabel('Your message', { exact: true }).inputValue(), 'hello ');
     await host.getByRole('button', { name: 'Fill to 4 with demo players', exact: true }).click();
     await player.locator('.chat-message').filter({ hasText: '(demo)' }).first().waitFor({ timeout: 22000 });
     assert.equal(await player.locator('.chat-message').filter({ hasText: '(demo)' }).count(), 1, 'demo chat is paced instead of a burst');
+    const dock = await player.locator('.chat-dock').evaluate(element => { const style = getComputedStyle(element), rect = element.getBoundingClientRect(); return { position: style.position, frosted: (style.backdropFilter || style.webkitBackdropFilter || '').includes('blur'), right: window.innerWidth - rect.right, bottom: window.innerHeight - rect.bottom }; });
+    assert.equal(dock.position, 'fixed'); assert.ok(dock.frosted, 'chat is frosted glass'); assert.ok(dock.right < 40 && dock.bottom < 40, 'chat sits in the bottom-right corner');
+    await player.getByRole('button', { name: 'Minimize chat' }).click();
     await host.getByRole('button', { name: 'Next: Taste Drop', exact: true }).click();
+    assert.equal(await player.getByLabel('Spotify song link').count(), 0, 'no link pasting');
     for (const page of [player, peer]) {
-      await page.getByLabel('Spotify song link', { exact: true }).fill(spotify);
-      await expect(page.getByLabel('Song', { exact: true })).toHaveValue('John Legend – All of Me', { timeout: 30000 });
-      await expect(page.getByLabel('Vibe 1', { exact: true })).toHaveValue('r&b');
+      await page.getByLabel('Search for your favorite song', { exact: true }).fill('all of me');
+      await page.getByRole('button', { name: 'Select John Legend – All of Me', exact: true }).click();
+      await expect(page.locator('.song-picked iframe.spotify-embed')).toHaveAttribute('src', /open\.spotify\.com\/embed\/track\/3U4isOIWM3VvDubwSI3y7a/);
+      await expect(page.getByLabel('Vibe 1', { exact: true })).toHaveValue('', { timeout: 1000 });
+      await expect(page.getByRole('button', { name: 'Drop it on the wall', exact: true })).toBeEnabled();
+      await page.getByLabel('Vibe 1', { exact: true }).fill('late night');
       await page.getByLabel('Vibe 2', { exact: true }).fill('quiet wonder');
-      await page.getByLabel('Song', { exact: true }).press('End');
       await page.getByRole('button', { name: 'Drop it on the wall', exact: true }).click();
       await page.getByText('Your taste is on the wall.', { exact: false }).waitFor();
     }
-    await expect(player.locator('.taste-play')).toHaveCount(2);
-    await player.locator('.taste-play').nth(0).click();
-    await expect(player.locator('.taste-play').nth(0)).toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
-    await player.locator('.taste-play').nth(1).click();
-    await expect(player.locator('.taste-play').nth(1)).toHaveAttribute('aria-pressed', 'true');
-    assert.equal(await player.locator('.taste-play[aria-pressed="true"]').count(), 1, 'only one taste clip plays');
-    await player.locator('.taste-play').nth(1).click();
-    await expect(player.locator('.taste-play[aria-pressed="true"]')).toHaveCount(0);
+    // Every wall entry (two people + two demo seats) is a Spotify embed, never plain text.
+    await expect(player.locator('.wall-card iframe.spotify-embed')).toHaveCount(4);
+    assert.equal(await player.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1), true, 'Taste Drop fits without page scrolling');
     await host.getByRole('button', { name: 'Next: Battle Sample', exact: true }).click();
     for (const page of [player, peer]) await page.getByRole('button', { name: 'I’m ready for the battle', exact: true }).click();
     await host.getByRole('button', { name: 'Next: Flip', exact: true }).click();
-    await player.getByRole('heading', { name: 'Arrangement · 16 bars' }).waitFor();
+    await player.getByRole('button', { name: 'Play beat', exact: true }).waitFor();
+    assert.equal(await player.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1), true, 'studio fits without page scrolling');
     // Each lane defaults to a sound; no sound selection is necessary.
     await cell(player, 'sample', 1).click();
     await expect(cell(player, 'sample', 1)).toHaveAttribute('aria-pressed', 'true');
@@ -86,6 +90,19 @@ async function main() {
     const samplePill = player.getByRole('group', { name: 'Sample lane', exact: true }).locator('.sound-pill').nth(1);
     await samplePill.dragTo(cell(player, 'sample', 2));
     await expect(cell(player, 'sample', 2)).toHaveAttribute('aria-pressed', 'true');
+    // One drum pattern by default; a second pattern can be built and placed per bar.
+    assert.equal(await player.getByRole('button', { name: /^Edit pattern/ }).count(), 0, 'single-pattern users see no pattern tabs');
+    await expect(cell(player, 'drums', 4)).toHaveText('●');
+    await player.getByRole('button', { name: '+ New pattern', exact: true }).click();
+    await player.getByRole('heading', { name: 'Drum pattern B · 8 steps' }).waitFor();
+    await player.getByRole('button', { name: 'Clap step 2', exact: true }).click();
+    await cell(player, 'drums', 4).click();
+    await expect(cell(player, 'drums', 4)).toHaveText('B');
+    await expect(cell(player, 'drums', 5)).toHaveText('A');
+    await player.getByRole('button', { name: 'Select drum pattern A', exact: true }).dragTo(cell(player, 'drums', 4));
+    await expect(cell(player, 'drums', 4)).toHaveText('A');
+    await player.getByRole('button', { name: 'Select drum pattern B', exact: true }).dragTo(cell(player, 'drums', 8));
+    await expect(cell(player, 'drums', 8)).toHaveText('B');
     await player.getByRole('button', { name: 'Submit beat', exact: true }).click();
     await expect(cell(player, 'sample', 1)).toBeDisabled();
     await player.getByRole('button', { name: 'Keep editing', exact: true }).click();
@@ -95,14 +112,33 @@ async function main() {
     await cell(peer, 'sample', 1).click(); await cell(peer, 'sample', 2).click(); await cell(peer, 'chords', 1).click();
     await peer.getByRole('button', { name: 'Submit beat', exact: true }).click();
     await host.getByRole('button', { name: 'Next: Vote', exact: true }).click();
+    // Each submission keeps one letter across all of a voter's matchups.
+    const seen = new Map();
+    await player.getByRole('button', { name: /^Pick Beat [A-Z]$/ }).first().waitFor();
+    for (let i = 0; i < 6; i++) {
+      const picks = player.getByRole('button', { name: /^Pick Beat [A-Z]$/ });
+      if (!(await picks.count())) break;
+      const letters = await player.locator('.beat-letter').allInnerTexts();
+      for (const letter of letters) seen.set(letter, (seen.get(letter) || 0) + 1);
+      await picks.first().click();
+      await player.getByText(/Saving your vote/).waitFor({ state: 'detached' });
+    }
+    assert.ok([...seen.values()].some(count => count > 1), 'the same lettered beat reappears with the same letter');
     await host.getByRole('button', { name: 'Next: Reveal', exact: true }).click();
+    await expect(player.locator('.podium-col')).toHaveCount(3);
+    assert.equal(await player.getByText(/%|reviews/).count(), 0, 'no percentages or review counts');
+    await expect(player.locator('.points').first()).toHaveText(/^\d+ pts$/);
+    await player.locator('.podium .comments-toggle').first().click();
+    await expect(player.locator('.podium .comments')).toHaveCount(1);
+    await player.getByRole('button', { name: /^Open chat/ }).click();
     await player.getByLabel('Your message', { exact: true }).fill('Nice');
     await player.getByLabel('Your message', { exact: true }).press('Space');
     assert.equal(await player.getByLabel('Your message', { exact: true }).inputValue(), 'Nice ');
     await host.getByRole('button', { name: 'Next: Flip Back', exact: true }).click();
     await player.getByRole('button', { name: 'Done', exact: true }).waitFor();
-    await player.locator('section').filter({ has: player.getByText('Your match', { exact: true }) }).getByText('Rae', { exact: true }).waitFor();
+    await player.locator('.studio-banner').getByText('Rae', { exact: true }).waitFor();
     await player.getByText('Same artist: John Legend', { exact: false }).first().waitFor();
+    assert.equal(await player.locator('.comments-toggle, .comments').count(), 0, 'no comments during Flip Back');
     assert.ok(await player.getByRole('group', { name: 'Chords lane', exact: true }).locator('.sound-pill').count() >= 2, 'partner’s sounds are available alongside your own');
     const before = await cell(player, 'sample', 1).getAttribute('aria-pressed');
     await cell(player, 'sample', 1).click();
@@ -111,7 +147,7 @@ async function main() {
     await expect(cell(player, 'sample', 1)).toBeDisabled();
     await player.screenshot({ path: '/private/tmp/flipthis-studio-updated.png', fullPage: true });
     assert.deepEqual(errors, [], 'no uncaught errors');
-    console.log('PASS: local host + players, friendly scheduled bot chat, real Spotify auto-fill, editable vibes, exclusive clip play/pause, click/remove, paint/erase, keyboard, restart, submit lock, and Flip Back.');
+    console.log('PASS: local host + players, frosted bottom-right chat, paced bot chat, Spotify search-and-select with embeds, manual vibes, one-screen Taste Drop and studio, click/remove, paint/erase, keyboard, restart, drum patterns (add, place, drag), submit lock, lettered voting, podium points and click-to-open comments, and Flip Back without comments.');
     await context.close();
   } finally { await browser.close(); }
 }

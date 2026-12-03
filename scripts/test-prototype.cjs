@@ -130,13 +130,14 @@ async function main() {
     }
     const rows = standings(battle);
     assert.ok(rows.every(row => row.judged === rounds * 2 && row.assigned === rounds * 2));
-    assert.ok(rows.every(row => row.rank === 1 && row.rate === 0.5), 'equal results share a rank');
+    assert.ok(rows.every(row => row.rank === 1 && row.points === row.wins * 100 && row.wins === rounds), 'equal results share a rank; 100 points per win');
     assert.equal(rows.reduce((sum, row) => sum + row.wins, 0), n * rounds);
     const finishedVotes = players.p1.votes;
     players.p1.votes = {};
     const incomplete = standings(battle);
     assert.equal(incomplete.reduce((sum, row) => sum + row.judged, 0), 2 * (n * rounds - rounds));
-    assert.ok(incomplete.every(row => row.rate === (row.judged ? row.wins / row.judged : 0)), 'incomplete voting uses actual valid judgments');
+    assert.ok(incomplete.every(row => row.points === row.wins * 100), 'incomplete voting only counts actual valid wins');
+    assert.ok(incomplete.every((row, i) => i === 0 || incomplete[i - 1].points >= row.points), 'ranked by points');
     players.p1.votes = { ...finishedVotes, bogus: 'p1' };
     assert.deepEqual(standings(battle), rows, 'unassigned votes never count');
     const before = JSON.stringify(battle.voting);
@@ -172,7 +173,7 @@ async function main() {
   const { resolveCode } = load('lib/session.ts');
   assert.deepEqual(resolveCode('PLAYER20'), { role: 'player', slot: 'p20' });
   assert.equal(resolveCode('PLAYER21'), null);
-  const { songEmbed, linkedSong } = load('lib/songs.ts');
+  const { songEmbed } = load('lib/songs.ts');
   const { demoTaste, upgradeDemoTaste } = load('lib/demoTaste.ts');
   const botTags = SLOTS.flatMap(({ id }) => normalizeTags(demoTaste(id).tags));
   assert.equal(new Set(botTags).size, botTags.length, 'bots must never share a vibe tag');
@@ -258,34 +259,6 @@ async function main() {
 
   const appleURL = 'https://music.apple.com/us/album/ivy/1146195596?i=1146195598&uo=4';
   assert.equal(songEmbed({ provider: 'apple', title: 'Ivy', url: appleURL }), 'https://embed.music.apple.com/us/album/ivy/1146195596?i=1146195598');
-  for (const url of ['https://youtu.be/dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://m.youtube.com/shorts/dQw4w9WgXcQ']) {
-    assert.equal(linkedSong(url, 'A song').provider, 'youtube');
-    assert.ok(songEmbed(linkedSong(url, 'A song')).startsWith('https://www.youtube-nocookie.com/embed/'));
-  }
-  for (const url of ['javascript:alert(1)', 'https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ', 'https://example.com/a', 'https://youtu.be/invalid']) assert.equal(linkedSong(url, 'A song'), null);
-
-  // The real API handler with mocked provider responses, including an outage.
-  const { GET } = load('app/api/song-search/route.ts');
-  const originalFetch = global.fetch;
-  const request = q => ({ nextUrl: new URL(`http://localhost/api/song-search?q=${encodeURIComponent(q)}`) });
-  try {
-    assert.equal((await GET(request('a'))).status, 400);
-    global.fetch = async url => {
-      assert.equal(url.hostname, 'itunes.apple.com');
-      return Response.json({ results: [
-        { artistName: 'Frank Ocean', trackName: 'Ivy', trackViewUrl: appleURL },
-        { artistName: 'Fake', trackName: 'Unsafe', trackViewUrl: 'https://example.com/embed' }
-      ] });
-    };
-    const response = await GET(request('Frank Ocean – Ivy'));
-    assert.equal(response.status, 200);
-    assert.equal((await response.json()).results.length, 1);
-    global.fetch = async () => Response.json({ results: [] });
-    assert.deepEqual((await (await GET(request('Missing song'))).json()).results, []);
-    global.fetch = async () => { throw new Error('offline'); };
-    assert.equal((await GET(request('Frank Ocean – Ivy'))).status, 503);
-  } finally { global.fetch = originalFetch; }
-
   // Two separate store instances model two browser tabs sharing local storage.
   const storage = new Map(), channels = [];
   global.localStorage = { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value) };

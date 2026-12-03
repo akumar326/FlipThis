@@ -1,7 +1,7 @@
 'use client';
 import { BAR_SECONDS, BARS, BPM, DRUM_ROWS, KITS, LANES, LOOP_BARS, LOOP_BY_ID, drumFile, type DrumRow, type KitId, type LaneId } from './config';
 import type { Beat } from './types';
-import { drumStepCount } from './beat';
+import { barSteps, drumStepCount } from './beat';
 
 type ToneNS = typeof import('tone');
 type Player = import('tone').Player;
@@ -207,8 +207,9 @@ class AudioEngine {
     if (subdivision === 0) this.startLanes(time, bar);
 
     if (beat.drumOn[bar] && subdivision % stride === 0) {
+      const steps = barSteps(beat, bar);
       for (const row of DRUM_ROWS) {
-        if (beat.steps[row.id]?.[step]) {
+        if (steps[row.id]?.[step]) {
           const p = this.drumPlayers.get(`${beat.kit}_${row.id}`);
           if (p?.loaded) p.start(time);
         }

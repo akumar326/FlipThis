@@ -2,9 +2,8 @@
 import { useEffect, useState } from 'react';
 import { useSyncedBeat } from '@/lib/useSyncedBeat';
 import { useRouter } from 'next/navigation';
-import { BATTLE_NAME, BPM, KEY_LABEL, PHASE_LABELS, SLOT_BY_ID, type SlotId } from '@/lib/config';
+import { BPM, KEY_LABEL, PHASE_LABELS, SLOT_BY_ID, type SlotId } from '@/lib/config';
 import { normalizeBeat, sampleBars, canSubmit as beatReady } from '@/lib/beat';
-import { joinedSlots, playerName } from '@/lib/game';
 import { loadSession, saveSession, clearSession, invitePath, type Session } from '@/lib/session';
 import { playerBank, randomBank } from '@/lib/packs';
 import { useNow, useRoom } from '@/lib/store';
@@ -12,13 +11,13 @@ import type { RoomState } from '@/lib/types';
 import type { RoomStore } from '@/lib/store';
 import { Chassis, PhasePills, formatClock } from '@/components/Chassis';
 import { Studio } from '@/components/Studio';
-import { Lobby, TasteDrop, Vote, Reveal, FlipBack, TeamUp, Done, SubmissionFeedback } from '@/components/Screens';
+import { Lobby, TasteDrop, Vote, Reveal, FlipBack, TeamUp, Done } from '@/components/Screens';
 import { MIN_SAMPLE_BARS } from '@/lib/config';
 import { battleSample } from '@/lib/battle';
 import { CheckIcon } from '@/components/Icons';
 import { PhaseInstructions } from '@/components/PhaseInstructions';
 import { SampleBriefing } from '@/components/SampleBriefing';
-import { RoomChat } from '@/components/RoomChat';
+import { ChatDock } from '@/components/RoomChat';
 
 export default function PlayPage() {
   const router = useRouter();
@@ -54,40 +53,28 @@ export default function PlayPage() {
   return (
     <Chassis
       left={<>
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <div className="brand">flip<span>this</span></div>
-          <span className="chip-mono">SEAT {seat.code}</span>
+        <div className="brand">flip<span>this</span></div>
+        <div className="stack" style={{ gap: 2, minWidth: 0 }}>
+          <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}><span className="dot" style={{ background: seat.color }} /><strong className="truncate">{session.name}</strong></span>
+          <span className="hint truncate">{bank.label}</span>
         </div>
-        <div className="stack" style={{ gap: 8 }}>
-          <div className="row" style={{ gap: 8 }}>
-            <span className="dot" style={{ background: seat.color, width: 16, height: 16 }} />
-            <strong>{session.name}</strong>
-            <span className="hint">· {bank.label}</span>
-          </div>
-          <div className="row" style={{ gap: 6 }}>
-            {joinedSlots(room).filter((s) => s !== slot).map((s) => (
-              <span key={s} className="chip"><span className="dot" style={{ background: SLOT_BY_ID[s].color }} />{playerName(room, s)}</span>
-            ))}
-          </div>
-        </div>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { clearSession(); router.push('/'); }}>Leave seat</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { clearSession(); router.push('/'); }}>Leave</button>
       </>}
       screen={<>
-        <div className="screen-top">
-          <span className="screen-label">{BATTLE_NAME.toUpperCase()} · {BPM} BPM · {KEY_LABEL}</span>
-          <span className="screen-big" aria-label="Time left">{formatClock(left)}</span>
+        <div className="screen-main">
+          <div className="screen-title">{PHASE_LABELS[room.phase]}</div>
+          <PhaseInstructions phase={room.phase} />
         </div>
-        <div className="screen-title">{PHASE_LABELS[room.phase]}</div>
+        <div className="screen-side">
+          <span className="screen-big" aria-label="Time left">{formatClock(left)}</span>
+          <span className="screen-label">{BPM} BPM · {KEY_LABEL} · {battleSample(room).label.toUpperCase()}</span>
+        </div>
         <PhasePills phase={room.phase} />
-        <div className="screen-label">SAMPLE: {battleSample(room).label}</div>
       </>}
     >
       {error && <p className="error" role="alert">{error} Your work stays on this device while the connection recovers.</p>}
-      <PhaseInstructions phase={room.phase} />
       <PhaseView room={room} store={store} slot={slot} />
-      <RoomChat key={`crew-${room.battle?.id || 'legacy'}`} room={room} store={store} author={slot} crew />
-      <RoomChat key={room.battle?.id || 'legacy'} room={room} store={store} author={slot} />
-      <SubmissionFeedback room={room} slot={slot} />
+      <ChatDock key={room.battle?.id || 'legacy'} room={room} store={store} author={slot} />
     </Chassis>
   );
 }
@@ -121,7 +108,7 @@ function MyStudio({ room, store, slot }: { room: RoomState; store: RoomStore; sl
   ) : (
     <>
       <span className={ready ? 'ok' : 'hint'}>Sample in {sampleBars(beat)}/{MIN_SAMPLE_BARS}+ bars</span>
-      <button type="button" className="btn btn-dark" disabled={!ready}
+      <button type="button" className="btn btn-dark btn-sm" disabled={!ready}
         onClick={() => { cancelSave(); store.update({ [`players.${slot}.beat`]: beat, [`players.${slot}.submitted`]: true }); }}>
         Submit beat
       </button>
