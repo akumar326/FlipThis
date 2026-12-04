@@ -116,6 +116,14 @@ async function main() {
   assert.equal(starts.length, 1);
   assert.ok(Math.abs(starts[0][1] - BAR_SECONDS * 1.5) < 1e-8, 'a mid-bar seek starts sustained loops at the matching source offset');
   assert.ok(Math.abs(starts[0][2] - BAR_SECONDS * 1.5) < 1e-8, 'and plays them to the end of their run');
+  // Seeking never flashes the playhead back to the start: it jumps straight to the target.
+  const seen = [];
+  const stopListening = engine.onPosition((bar, step) => seen.push([bar, step]));
+  const pending = engine.play(sustained, BAR_SECONDS * 12);
+  assert.deepEqual(seen, [[12, 0]], 'the playhead moves to the seek target immediately');
+  await pending;
+  assert.ok(seen.every(([bar]) => bar !== -1), 'a seek never reports a reset to the beginning');
+  stopListening();
   await engine.play(sustained, 9999);
   assert.ok(seekTransport.seconds < 16 * BAR_SECONDS, 'seeks past the end clamp inside the arrangement');
   // Previews never play on top of the beat; they work again once stopped.

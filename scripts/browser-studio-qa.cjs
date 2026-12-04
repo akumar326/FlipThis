@@ -131,8 +131,19 @@ async function main() {
       if (i === 0) {
         // Timeline: click to jump; pause and play again resumes instead of restarting.
         const player0 = player.locator('.choice').first();
-        await player0.locator('.timeline').click({ position: { x: (await player0.locator('.timeline').boundingBox()).width * 0.75, y: 12 } });
-        await expect(player0.locator('.timeline')).toHaveAttribute('aria-valuenow', /^(13|14)$/, { timeout: 4000 });
+        const timeline = player0.locator('.timeline');
+        // Start playing, then seek: the playhead must never bounce back to bar 1.
+        await player0.getByRole('button', { name: /^Play Beat/ }).click();
+        await expect(timeline).toHaveAttribute('aria-valuenow', /^[1-3]$/, { timeout: 4000 });
+        await timeline.evaluate(element => {
+          window.__seekValues = [];
+          new MutationObserver(() => window.__seekValues.push(element.getAttribute('aria-valuenow'))).observe(element, { attributes: true, attributeFilter: ['aria-valuenow'] });
+        });
+        await timeline.click({ position: { x: (await timeline.boundingBox()).width * 0.75, y: 12 } });
+        await expect(timeline).toHaveAttribute('aria-valuenow', /^(13|14)$/, { timeout: 4000 });
+        await player.waitForTimeout(400);
+        const values = await player.evaluate(() => window.__seekValues);
+        assert.ok(values.length && values.every(value => Number(value) >= 12), `playhead jumped straight to the target (saw ${values.join(', ')})`);
         await player0.getByRole('button', { name: /^Pause Beat/ }).click();
         const pausedAt = await player0.locator('.timeline').getAttribute('aria-valuenow');
         await player.waitForTimeout(600);
@@ -171,7 +182,7 @@ async function main() {
     await expect(cell(player, 'sample', 1)).toBeDisabled();
     await player.screenshot({ path: '/private/tmp/flipthis-studio-updated.png', fullPage: true });
     assert.deepEqual(errors, [], 'no uncaught errors');
-    console.log('PASS: local host + players, frosted bottom-right chat, paced bot chat, Spotify search-and-select with embeds, manual vibes, one-screen Taste Drop, full-size scrolling studio, click/remove, paint/erase, keyboard, restart, play from a bar number, previews muted during playback, drum patterns (add, place, drag), submit lock, lettered voting with seekable, resumable playback, game-show podium with points and click-to-open comments, and Flip Back without comments.');
+    console.log('PASS: local host + players, frosted bottom-right chat, paced bot chat, Spotify search-and-select with embeds, manual vibes, one-screen Taste Drop, full-size scrolling studio, click/remove, paint/erase, keyboard, restart, play from a bar number, previews muted during playback, drum patterns (add, place, drag), submit lock, lettered voting with seekable (no bounce), resumable playback, game-show podium with points and click-to-open comments, and Flip Back without comments.');
     await context.close();
   } finally { await browser.close(); }
 }

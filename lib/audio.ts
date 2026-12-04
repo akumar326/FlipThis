@@ -113,17 +113,23 @@ class AudioEngine {
 
   /** Plays from the start, or from any point in the arrangement (seconds). */
   async play(beat: Beat, startSeconds = 0) {
-    this.stop();
+    this.stop(false);
     const generation = this.generation;
+    // Move the playhead to the target right away, before samples finish loading.
+    const target = Math.min(Math.max(0, startSeconds || 0), this.duration - 1e-3);
+    const firstTick = Math.ceil((target / BAR_SECONDS) * 16 - 1e-6);
+    const stride = 16 / drumStepCount(beat);
+    const startBar = Math.floor(firstTick / 16) % BARS, startStep = Math.floor((firstTick % 16) / stride);
+    this.listeners.forEach((l) => l(startBar, startStep));
     const T = await this.init();
     await T.start();
     await Promise.all([this.loadKits(), this.loadLoops(Object.values(beat.place).flatMap((m) => Object.values(m || {})))]);
     if (generation !== this.generation) return;
     this.beat = beat;
     this.runs = {};
-    const offset = Math.min(Math.max(0, startSeconds || 0), this.duration - 1e-3);
+    const offset = target;
     // The grid tick fires every sixteenth; start counting at the first one at or after the offset.
-    this.counter = Math.ceil((offset / BAR_SECONDS) * 16 - 1e-6);
+    this.counter = firstTick;
     const transport = T.getTransport();
     transport.bpm.value = BPM;
     transport.cancel();
@@ -175,7 +181,8 @@ class AudioEngine {
     this.runs = {};
   }
 
-  stop() {
+  /** Stops playback. A seek passes notify=false so the playhead doesn't flash back to the start. */
+  stop(notify = true) {
     this.generation++;
     this.playing = false;
     this.paused = false;
@@ -186,7 +193,7 @@ class AudioEngine {
     transport.seconds = 0;
     this.counter = 0;
     this.silence();
-    this.listeners.forEach((l) => l(-1, -1));
+    if (notify) this.listeners.forEach((l) => l(-1, -1));
   }
 
   private startLanes(time: number, bar: number, fraction = 0) {
