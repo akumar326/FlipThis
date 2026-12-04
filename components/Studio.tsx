@@ -2,12 +2,12 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { getEngine } from '@/lib/audio';
 import { MAX_DRUM_PATTERNS, PATTERN_LETTERS, addPattern, cloneBeat, drumPatterns, drumStepCount, patternAt, removePattern, resizeDrums } from '@/lib/beat';
-import { BARS, DRUM_ROWS, KITS, LANES, LOOP_BY_ID, type DrumRow, type KitId, type LaneId, type LoopDef } from '@/lib/config';
+import { BAR_SECONDS, BARS, DRUM_ROWS, KITS, LANES, LOOP_BY_ID, type DrumRow, type KitId, type LaneId, type LoopDef } from '@/lib/config';
 import type { Beat, DrumSteps } from '@/lib/types';
 import { loopLabel } from '@/lib/loopLabels';
 import peaks from '@/lib/peaks.json';
 import generatedPeaks from '@/lib/generatedPeaks.json';
-import { playBeat, restartBeat, toggleStudioPlayback, stopAll, usePlayback, usePosition } from './Playback';
+import { playBeat, restartBeat, seekBeat, toggleStudioPlayback, stopAll, usePlayback, usePosition } from './Playback';
 import { PlayIcon, PauseIcon, StopIcon } from './Icons';
 
 const PEAKS = { ...peaks, ...generatedPeaks } as Record<string, number[]>;
@@ -170,14 +170,20 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, banne
           : <span className="hint" role="status">{status || (hasPlaced ? 'Click a filled box to remove it, or drag across a row to paint.' : 'Tap a sound to hear and pick it, then click or drag across the grid to place it.')}{!status && loopsHint ? ` · ${loopsHint}` : ''}</span>}
       </div>
       <div className="scroll-x arrangement" style={{ '--arrangement-bars': BARS } as CSSProperties}>
-        <div className="grid-row"><div className="lane-sounds sounds-heading">Sounds · tap to hear</div>{Array.from({ length: BARS }, (_, bar) => <div key={bar} className="bar-head" data-live={active && liveBar === bar}>{bar + 1}</div>)}</div>
+        <div className="grid-row"><div className="lane-sounds sounds-heading">Sounds · tap to hear · click a bar number to play from it</div>{Array.from({ length: BARS }, (_, bar) => <button key={bar} type="button" className="bar-head" data-live={active && liveBar === bar}
+          aria-label={`Play from bar ${bar + 1}`} title={`Play from bar ${bar + 1}`} onClick={() => { void seekBeat(playKey, latest.current, bar * BAR_SECONDS); }}>{bar + 1}</button>)}</div>
         {LANES.map(lane => {
           const chosen = selectedSound(lane.id);
           return <div key={lane.id} className="grid-row sound-row" role="group" aria-label={`${lane.label} lane`}>
             <div className="lane-sounds" style={{ '--lane-color': lane.color, '--lane-tint': lane.tint } as CSSProperties}>
               <strong className="lane-label"><span className="dot" style={{ background: lane.color }} />{lane.label}</strong>
               <div className="sound-pills">{sounds(lane.id).map(loop => <button key={loop.id} type="button" className="sound-pill" draggable={canEdit} aria-label={`Select and preview ${loop.name}`} title={loop.name} aria-pressed={chosen?.id === loop.id}
-                onClick={async () => { setSelected(current => ({ ...current, [lane.id]: loop.id })); await engine.unlock(); void engine.previewLoop(loop.id); }}
+                onClick={async () => {
+                  setSelected(current => ({ ...current, [lane.id]: loop.id }));
+                  // Never audition on top of playback; the sound is just selected.
+                  if (playing) { setStatus(`Selected ${loop.name}. Previews are muted while your beat plays.`); return; }
+                  await engine.unlock(); void engine.previewLoop(loop.id);
+                }}
                 onDragStart={event => { setDragId(loop.id); event.dataTransfer.setData('text/plain', loop.id); event.dataTransfer.effectAllowed = 'copy'; }} onDragEnd={() => setDragId(null)}>
                 <span>{loopLabel(loop)}</span><span className="mini-wave" aria-hidden="true">{(PEAKS[loop.id] || []).filter((_, i) => i % 3 === 0).map((value, i) => <i key={i} style={{ height: `${Math.max(12, value * 100)}%` }} />)}</span>
               </button>)}</div>

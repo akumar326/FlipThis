@@ -101,6 +101,33 @@ async function main() {
   engine.stop();
   assert.equal(transport.seconds, 0);
   assert.equal(engine.paused, false);
+  // Playback can start from any bar or mid-bar point (bar numbers and timeline seeking).
+  const seekTransport = { seconds: 0, bpm: { value: 0 }, cancel() {}, scheduleRepeat() {}, start(time) { this.startedAt = time; }, stop() {}, pause() {} };
+  const seekTone = { now: () => 20, start: async () => {}, getTransport: () => seekTransport, getDraw: () => ({ schedule: callback => callback() }) };
+  engine.initP = Promise.resolve(seekTone); engine.T = seekTone;
+  engine.loadKits = async () => {}; engine.loadLoops = async () => {};
+  starts.length = 0;
+  await engine.play(sustained, BAR_SECONDS * 2);
+  assert.equal(seekTransport.seconds, BAR_SECONDS * 2, 'playing from bar 3 positions the transport there');
+  assert.equal(engine.counter, 32, 'the grid resumes on bar 3’s first sixteenth');
+  assert.equal(starts.length, 0, 'bar-aligned starts wait for the grid tick');
+  await engine.play(sustained, BAR_SECONDS * 1.5);
+  assert.equal(engine.counter, 24);
+  assert.equal(starts.length, 1);
+  assert.ok(Math.abs(starts[0][1] - BAR_SECONDS * 1.5) < 1e-8, 'a mid-bar seek starts sustained loops at the matching source offset');
+  assert.ok(Math.abs(starts[0][2] - BAR_SECONDS * 1.5) < 1e-8, 'and plays them to the end of their run');
+  await engine.play(sustained, 9999);
+  assert.ok(seekTransport.seconds < 16 * BAR_SECONDS, 'seeks past the end clamp inside the arrangement');
+  // Previews never play on top of the beat; they work again once stopped.
+  let auditions = 0;
+  engine.drumPlayers.set('boombap_kick', { loaded: true, start() { auditions++; }, stop() {} });
+  engine.hit('boombap', 'kick');
+  assert.equal(auditions, 0, 'drum previews are muted during playback');
+  await engine.previewLoop('shared_vox_chop');
+  assert.equal(engine.preview, null, 'loop previews are muted during playback');
+  engine.stop();
+  engine.hit('boombap', 'kick');
+  assert.equal(auditions, 1, 'drum previews play when stopped');
   const { automaticPairs, collaborationGroups, normalizeTags, tagOverlap, botPlayer, botFlip, matchupsFor, standings, pairKey } = load('lib/game.ts');
   const { createVoting, votingBeat, votePatch, feedbackFor } = load('lib/voting.ts');
   assert.equal(SLOTS.length, 20);

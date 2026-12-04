@@ -87,6 +87,14 @@ async function main() {
     await expect(player.getByText('Playing · Bar 1/16', { exact: true })).toBeVisible();
     await player.keyboard.press('Space');
     await expect(player.getByRole('button', { name: 'Play beat', exact: true })).toBeVisible();
+    // Clicking a bar number plays from that bar.
+    await player.getByRole('button', { name: 'Play from bar 9', exact: true }).click();
+    await expect(player.getByText(/^Playing · Bar (9|10)\/16$/)).toBeVisible({ timeout: 4000 });
+    // Tapping a sound while playing only selects it: no preview on top of the beat.
+    await player.getByRole('group', { name: 'Melody lane', exact: true }).locator('.sound-pill').first().click();
+    await player.getByText(/Previews are muted while your beat plays/).waitFor();
+    await player.keyboard.press('Space');
+    await expect(player.getByRole('button', { name: 'Play beat', exact: true })).toBeVisible();
     const samplePill = player.getByRole('group', { name: 'Sample lane', exact: true }).locator('.sound-pill').nth(1);
     await samplePill.dragTo(cell(player, 'sample', 2));
     await expect(cell(player, 'sample', 2)).toHaveAttribute('aria-pressed', 'true');
@@ -120,6 +128,19 @@ async function main() {
       if (!(await picks.count())) break;
       const letters = await player.locator('.beat-letter').allInnerTexts();
       for (const letter of letters) seen.set(letter, (seen.get(letter) || 0) + 1);
+      if (i === 0) {
+        // Timeline: click to jump; pause and play again resumes instead of restarting.
+        const player0 = player.locator('.choice').first();
+        await player0.locator('.timeline').click({ position: { x: (await player0.locator('.timeline').boundingBox()).width * 0.75, y: 12 } });
+        await expect(player0.locator('.timeline')).toHaveAttribute('aria-valuenow', /^(13|14)$/, { timeout: 4000 });
+        await player0.getByRole('button', { name: /^Pause Beat/ }).click();
+        const pausedAt = await player0.locator('.timeline').getAttribute('aria-valuenow');
+        await player.waitForTimeout(600);
+        await player0.getByRole('button', { name: /^Resume Beat/ }).click();
+        await player.waitForTimeout(300);
+        assert.ok(Number(await player0.locator('.timeline').getAttribute('aria-valuenow')) >= Number(pausedAt), 'resuming continues from the paused bar instead of restarting');
+        await player0.getByRole('button', { name: /^Pause Beat/ }).click();
+      }
       await picks.first().click();
       await player.getByText(/Saving your vote/).waitFor({ state: 'detached' });
     }
@@ -150,7 +171,7 @@ async function main() {
     await expect(cell(player, 'sample', 1)).toBeDisabled();
     await player.screenshot({ path: '/private/tmp/flipthis-studio-updated.png', fullPage: true });
     assert.deepEqual(errors, [], 'no uncaught errors');
-    console.log('PASS: local host + players, frosted bottom-right chat, paced bot chat, Spotify search-and-select with embeds, manual vibes, one-screen Taste Drop, full-size scrolling studio, click/remove, paint/erase, keyboard, restart, drum patterns (add, place, drag), submit lock, lettered voting, game-show podium with points and click-to-open comments, and Flip Back without comments.');
+    console.log('PASS: local host + players, frosted bottom-right chat, paced bot chat, Spotify search-and-select with embeds, manual vibes, one-screen Taste Drop, full-size scrolling studio, click/remove, paint/erase, keyboard, restart, play from a bar number, previews muted during playback, drum patterns (add, place, drag), submit lock, lettered voting with seekable, resumable playback, game-show podium with points and click-to-open comments, and Flip Back without comments.');
     await context.close();
   } finally { await browser.close(); }
 }

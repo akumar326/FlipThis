@@ -85,16 +85,20 @@ class AudioEngine {
 
   setBeat(beat: Beat) { this.beat = beat; }
 
+  /** Auditions one drum sound; silent while a beat is playing so it never doubles the mix. */
   hit(kit: KitId, row: DrumRow) {
+    if (this.playing) return;
     const p = this.drumPlayers.get(`${kit}_${row}`);
     if (p?.loaded && this.T) p.start(this.T.now());
   }
 
+  /** Auditions a loop; silent while a beat is playing so previews never overlap playback. */
   async previewLoop(id: string) {
+    if (this.playing) return;
     const T = await this.init();
     await this.loadLoops([id]);
     const src = this.lanePlayers.get(id);
-    if (!src?.loaded) return;
+    if (!src?.loaded || this.playing) return;
     const def = LOOP_BY_ID[id];
     if (!this.preview) this.preview = new T.Player({ fadeIn: 0.01, fadeOut: 0.15 });
     this.preview.disconnect();
@@ -104,7 +108,11 @@ class AudioEngine {
     this.preview.start(T.now() + 0.02, 0, BAR_SECONDS * 2);
   }
 
-  async play(beat: Beat) {
+  /** Seconds in the full arrangement. */
+  get duration() { return BARS * BAR_SECONDS; }
+
+  /** Plays from the start, or from any point in the arrangement (seconds). */
+  async play(beat: Beat, startSeconds = 0) {
     this.stop();
     const generation = this.generation;
     const T = await this.init();
@@ -112,14 +120,20 @@ class AudioEngine {
     await Promise.all([this.loadKits(), this.loadLoops(Object.values(beat.place).flatMap((m) => Object.values(m || {})))]);
     if (generation !== this.generation) return;
     this.beat = beat;
-    this.counter = 0;
     this.runs = {};
+    const offset = Math.min(Math.max(0, startSeconds || 0), this.duration - 1e-3);
+    // The grid tick fires every sixteenth; start counting at the first one at or after the offset.
+    this.counter = Math.ceil((offset / BAR_SECONDS) * 16 - 1e-6);
     const transport = T.getTransport();
     transport.bpm.value = BPM;
     transport.cancel();
-    transport.position = 0;
+    transport.seconds = offset;
     transport.scheduleRepeat((time) => this.tick(time), '16n', 0);
-    transport.start('+0.06');
+    const time = T.now() + 0.06;
+    const position = offset / BAR_SECONDS, bar = Math.floor(position), fraction = position - bar;
+    // Starting mid-bar: sustained loops begin at the matching source offset.
+    if (fraction > 1e-6) this.startLanes(time, bar, fraction);
+    transport.start(time);
     this.playing = true;
   }
 
