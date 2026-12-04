@@ -58,11 +58,14 @@ function genreFamily(genre: string) {
   if (/classical|soundtrack|score/.test(value)) return 'cinematic';
   return value;
 }
+/** Broad genre words; sharing only these is weaker evidence than sharing a subgenre. */
+const BROAD_GENRES = new Set(['pop', 'rock', 'hip hop', 'rap', 'r&b', 'rnb', 'soul', 'electronic', 'dance', 'indie', 'alternative', 'jazz', 'blues', 'folk', 'country', 'metal', 'punk', 'latin', 'classical', 'funk', 'house', 'edm']);
+const splitArtists = (value: string) => value.split(/\s*,\s*|\s+&\s+|\s+(?:feat\.?|ft\.?|featuring|with|x)\s+/i).map(clean).filter(Boolean);
 function songInfo(taste?: Taste) {
   const preview = taste?.preview;
   const label = preview?.title || taste?.song || '';
   const split = label.split(/\s+[–—-]\s+/);
-  const artist = preview?.artist || (split.length > 1 ? split[0] : '');
+  const artist = preview?.leadArtist || preview?.artist || (split.length > 1 ? split[0] : '');
   const title = preview?.trackTitle || (split.length > 1 ? split.slice(1).join(' – ') : label);
   let identity = '';
   if (preview) {
@@ -71,28 +74,60 @@ function songInfo(taste?: Taste) {
       try { const url = new URL(preview.url); identity = `apple:${url.searchParams.get('i') || url.pathname.match(/\d+$/)?.[0] || ''}`; } catch {}
     } else identity = songEmbed(preview) || '';
   }
-  return { artist, title, artistKey: clean(artist), titleKey: clean(title), genre: preview?.genre || '', identity };
+  const lead = clean(artist);
+  // Every credited artist counts for "same artist"; the lead artist anchors similarity.
+  const credited = new Set([lead, ...(preview?.artist ? splitArtists(preview.artist) : [])].filter(Boolean));
+  const genres = [...new Set([...(preview?.genres || []), ...(preview?.genre ? [preview.genre] : [])].map(clean).filter(Boolean))];
+  return {
+    artist, title, artistKey: lead, titleKey: clean(title), identity, credited, genres,
+    genreLabels: [...(preview?.genres || []), ...(preview?.genre ? [preview.genre] : [])],
+    similar: new Map((preview?.similar || []).map(name => [clean(name), name] as const).filter(([key]) => key && key !== lead)),
+  };
 }
+type SongInfo = ReturnType<typeof songInfo>;
+
+/** Artist and genre evidence (0–40): same artist, artists that sound alike, and shared (sub)genres. */
+function musicFit(sa: SongInfo, sb: SongInfo, reasons: string[]) {
+  let score = 0;
+  const namedSong = !!sa.titleKey && !['a song', 'my favorite song', 'favorite song', 'unknown'].includes(sa.titleKey);
+  const sameArtist = [...sa.credited].some(name => sb.credited.has(name));
+  const sameSong = (sa.identity.length > 8 && sa.identity === sb.identity) || (namedSong && sa.titleKey === sb.titleKey && (sameArtist || (!sa.artistKey && !sb.artistKey)));
+  if (sameSong) { score += 20; reasons.push('Same selected song'); }
+  if (sameArtist) { score += 16; reasons.push(`Same artist: ${sa.artist}`); }
+  else if (sa.artistKey && sb.artistKey) {
+    // Different artists can still sound alike: one lists the other as similar,
+    // or both sit near the same artists.
+    if (sa.similar.has(sb.artistKey) || sb.similar.has(sa.artistKey)) { score += 14; reasons.push(`Similar artists: ${sa.artist} and ${sb.artist}`); }
+    const neighbors = [...sa.similar.keys()].filter(key => sb.similar.has(key) && key !== sa.artistKey && key !== sb.artistKey);
+    if (neighbors.length) {
+      score += Math.min(10, 4 + 3 * (neighbors.length - 1));
+      reasons.push(`Similar sound: both close to ${neighbors.slice(0, 3).map(key => sa.similar.get(key)).join(', ')}`);
+    }
+  }
+  if (sa.genres.length && sb.genres.length) {
+    const label = (key: string) => sa.genreLabels.find(g => clean(g) === key) || key;
+    const shared = sa.genres.filter(g => sb.genres.includes(g));
+    const specific = shared.filter(g => !BROAD_GENRES.has(g));
+    const familiesA = new Set(sa.genres.map(genreFamily)), familiesB = new Set(sb.genres.map(genreFamily));
+    const family = [...familiesA].find(f => familiesB.has(f));
+    if (specific.length) { score += 12; reasons.push(`Same subgenre: ${specific.slice(0, 2).map(label).join(', ')}`); }
+    else if (shared.length) { score += 8; reasons.push(`Shared genre: ${label(shared[0])}`); }
+    else if (family) { score += 7; reasons.push(`Related genres: ${sa.genreLabels[0]} / ${sb.genreLabels[0]}`); }
+  }
+  return Math.min(40, score);
+}
+
 export interface TasteFit { score: number; reasons: string[] }
 export function tasteFit(room: RoomState, a: SlotId, b: SlotId): TasteFit {
   const ta = room.players[a]?.taste, tb = room.players[b]?.taste;
   const tagsA = normalizedTags(ta), tagsB = normalizedTags(tb);
   const aligned = alignedTags(tagsA, tagsB);
   const reasons = aligned.filter(pair => pair.score >= 0.55).map(pair => pair.a === pair.b ? `Shared vibe: “${pair.a}”` : `Related vibes: “${pair.a}” and “${pair.b}”`);
-  // Tags carry 70% of the score; song evidence can add at most 30%.
-  let score = aligned.reduce((sum, pair) => sum + pair.score, 0) / Math.max(tagsA.length, tagsB.length, 1) * 70;
-  const sa = songInfo(ta), sb = songInfo(tb);
-  const sameArtist = !!sa.artistKey && sa.artistKey === sb.artistKey;
-  const namedSong = !!sa.titleKey && !['a song', 'my favorite song', 'favorite song', 'unknown'].includes(sa.titleKey);
-  const sameSong = (sa.identity.length > 8 && sa.identity === sb.identity) || (namedSong && sa.titleKey === sb.titleKey && (sameArtist || (!sa.artistKey && !sb.artistKey)));
-  let songScore = 0;
-  if (sameSong) { songScore += 20; reasons.push('Same selected song'); }
-  if (sameArtist) { songScore += 8; reasons.push(`Same artist: ${sa.artist}`); }
-  if (sa.genre && sb.genre) {
-    if (clean(sa.genre) === clean(sb.genre)) { songScore += 12; reasons.push(`Shared genre: ${sa.genre}`); }
-    else if (genreFamily(sa.genre) === genreFamily(sb.genre)) { songScore += 8; reasons.push(`Related genres: ${sa.genre} / ${sb.genre}`); }
-  }
-  score += Math.min(30, songScore);
+  // Vibe tags carry 60% of the score; artists and genres up to 40%.
+  let score = aligned.reduce((sum, pair) => sum + pair.score, 0) / Math.max(tagsA.length, tagsB.length, 1) * 60;
+  // Order-independent so fit stays symmetric.
+  const [first, second] = a < b ? [songInfo(ta), songInfo(tb)] : [songInfo(tb), songInfo(ta)];
+  score += musicFit(first, second, reasons);
   if (!reasons.length && score > 0) reasons.push('Some shared wording in your vibe tags');
   return { score: Math.round(score * 100) / 100, reasons };
 }

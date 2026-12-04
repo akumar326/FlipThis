@@ -238,9 +238,9 @@ export function Studio({ playKey, beat, onChange, loops, canEdit, actions, banne
         <div className="kits">
           <h2>Drum kit</h2>
           <div className="kit-grid">
-            {KITS.map((k) => (
+            {KITS.map((k, i) => (
               <button key={k.id} type="button" className="kit" aria-pressed={beat.kit === k.id} disabled={!canEdit} onClick={() => pickKit(k.id)}>
-                <span className="nm">{k.label}</span><span className="led" aria-hidden="true" />
+                <span className="num">{i + 1}</span><span className="nm">{k.label}</span><span className="led" aria-hidden="true" />
               </button>
             ))}
           </div>

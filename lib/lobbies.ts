@@ -66,6 +66,10 @@ function setPath(object: Record<string, unknown>, path: string, value: unknown) 
   }
   if (value === null) delete current[parts.at(-1)!]; else current[parts.at(-1)!] = value;
 }
+/** Optional list of short strings (absent is fine). */
+function stringList(value: unknown, max: number, length: number) {
+  return value === undefined || (Array.isArray(value) && value.length <= max && value.every(item => typeof item === 'string' && item.length <= length));
+}
 function isObject(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 function checkBeat(value: unknown, room: RoomState, slot: SlotId, remix = false): Beat {
   if (!isObject(value) || !KITS.some(k => k.id === value.kit) || !isObject(value.place) || !isObject(value.steps) || !Array.isArray(value.drumOn) || value.drumOn.length !== 16 || value.drumOn.some(v => typeof v !== 'boolean')) throw new LobbyError('Invalid beat data.');
@@ -97,7 +101,7 @@ function validatePlayerPatch(room: RoomState, slot: SlotId, path: string, value:
   if (field === 'taste' && room.phase === 'taste' && isObject(value)) {
     if (Object.keys(value).some(key => !['song', 'tags', 'preview'].includes(key)) || typeof value.song !== 'string' || !value.song.trim() || value.song.length > 100 || !Array.isArray(value.tags) || value.tags.length !== 2 || value.tags.some(t => typeof t !== 'string' || t.length > 30) || normalizeTags(value.tags).length !== 2) throw new LobbyError('Add a song and two distinct vibe tags.');
     if (!isObject(value.preview) || value.preview.provider !== 'spotify') throw new LobbyError('Pick your song from the Spotify search.');
-    if (value.preview && (!isObject(value.preview) || Object.keys(value.preview).some(key => !['provider', 'title', 'url', 'audio', 'art', 'artist', 'trackTitle', 'genre'].includes(key)) || typeof value.preview.title !== 'string' || value.preview.title.length > 200 || typeof value.preview.url !== 'string' || value.preview.url.length > 2000 || !songEmbed(value.preview as never) || (value.preview.audio !== undefined && !allowedSongMedia(value.preview.audio, 'audio')) || (value.preview.art !== undefined && !allowedSongMedia(value.preview.art, 'art')) || ['artist', 'trackTitle', 'genre'].some(key => value.preview && isObject(value.preview) && value.preview[key] !== undefined && (typeof value.preview[key] !== 'string' || (value.preview[key] as string).length > (key === 'genre' ? 100 : 200))))) throw new LobbyError('Invalid song preview.');
+    if (value.preview && (!isObject(value.preview) || Object.keys(value.preview).some(key => !['provider', 'title', 'url', 'audio', 'art', 'artist', 'trackTitle', 'genre', 'leadArtist', 'genres', 'similar'].includes(key)) || typeof value.preview.title !== 'string' || value.preview.title.length > 200 || typeof value.preview.url !== 'string' || value.preview.url.length > 2000 || !songEmbed(value.preview as never) || (value.preview.audio !== undefined && !allowedSongMedia(value.preview.audio, 'audio')) || (value.preview.art !== undefined && !allowedSongMedia(value.preview.art, 'art')) || ['artist', 'trackTitle', 'genre', 'leadArtist'].some(key => value.preview && isObject(value.preview) && value.preview[key] !== undefined && (typeof value.preview[key] !== 'string' || (value.preview[key] as string).length > (key === 'genre' ? 100 : 200))) || !stringList(value.preview.genres, 8, 60) || !stringList(value.preview.similar, 25, 100))) throw new LobbyError('Invalid song preview.');
     return;
   }
   if (field === 'sampleReady' && room.phase === 'sample' && typeof value === 'boolean') return;

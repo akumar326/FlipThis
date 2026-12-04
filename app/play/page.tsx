@@ -51,7 +51,7 @@ export default function PlayPage() {
   const left = room.phaseEndsAt ? room.phaseEndsAt - now : null;
 
   return (
-    <Chassis
+    <Chassis scroll={room.phase === 'studio' || room.phase === 'flipback'}
       left={<>
         <div className="brand">flip<span>this</span></div>
         <div className="stack" style={{ gap: 2, minWidth: 0 }}>

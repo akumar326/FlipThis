@@ -66,7 +66,7 @@ async function main() {
     for (const page of [player, peer]) await page.getByRole('button', { name: 'I’m ready for the battle', exact: true }).click();
     await host.getByRole('button', { name: 'Next: Flip', exact: true }).click();
     await player.getByRole('button', { name: 'Play beat', exact: true }).waitFor();
-    assert.equal(await player.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1), true, 'studio fits without page scrolling');
+    assert.ok(await player.evaluate(() => document.querySelector('.page-scroll') && document.querySelector('.arrangement-cell').getBoundingClientRect().height >= 88), 'the studio uses full-size cells and normal page scrolling');
     // Each lane defaults to a sound; no sound selection is necessary.
     await cell(player, 'sample', 1).click();
     await expect(cell(player, 'sample', 1)).toHaveAttribute('aria-pressed', 'true');
@@ -128,8 +128,11 @@ async function main() {
     await expect(player.locator('.podium-col')).toHaveCount(3);
     assert.equal(await player.getByText(/%|reviews/).count(), 0, 'no percentages or review counts');
     await expect(player.locator('.points').first()).toHaveText(/^\d+ pts$/);
+    await expect(player.locator('.podium-medal')).toHaveCount(3);
     await player.locator('.podium .comments-toggle').first().click();
-    await expect(player.locator('.podium .comments')).toHaveCount(1);
+    await expect(player.locator('.podium-comments')).toHaveCount(1);
+    await player.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(player.locator('.podium-comments')).toHaveCount(0);
     await player.getByRole('button', { name: /^Open chat/ }).click();
     await player.getByLabel('Your message', { exact: true }).fill('Nice');
     await player.getByLabel('Your message', { exact: true }).press('Space');
@@ -147,7 +150,7 @@ async function main() {
     await expect(cell(player, 'sample', 1)).toBeDisabled();
     await player.screenshot({ path: '/private/tmp/flipthis-studio-updated.png', fullPage: true });
     assert.deepEqual(errors, [], 'no uncaught errors');
-    console.log('PASS: local host + players, frosted bottom-right chat, paced bot chat, Spotify search-and-select with embeds, manual vibes, one-screen Taste Drop and studio, click/remove, paint/erase, keyboard, restart, drum patterns (add, place, drag), submit lock, lettered voting, podium points and click-to-open comments, and Flip Back without comments.');
+    console.log('PASS: local host + players, frosted bottom-right chat, paced bot chat, Spotify search-and-select with embeds, manual vibes, one-screen Taste Drop, full-size scrolling studio, click/remove, paint/erase, keyboard, restart, drum patterns (add, place, drag), submit lock, lettered voting, game-show podium with points and click-to-open comments, and Flip Back without comments.');
     await context.close();
   } finally { await browser.close(); }
 }

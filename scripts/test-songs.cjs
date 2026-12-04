@@ -48,7 +48,7 @@ async function main() {
     assert.equal(response.status, 200);
     const { results } = await response.json();
     assert.equal(results.length, 2, 'invalid track ids are dropped');
-    assert.deepEqual(results[0], { provider: 'spotify', title: 'Artist – Song', url, trackTitle: 'Song', artist: 'Artist', art, genre: 'alternative r&b, neo soul' });
+    assert.deepEqual(results[0], { provider: 'spotify', title: 'Artist – Song', url, trackTitle: 'Song', artist: 'Artist', leadArtist: 'Artist', art, genre: 'alternative r&b, neo soul' });
     assert.equal(results[1].art, undefined, 'unsafe artwork hosts are dropped');
     assert.ok(results.every(result => songEmbed(result)), 'every result embeds as a Spotify track');
     await GET(request('another song'));
@@ -62,9 +62,38 @@ async function main() {
     assert.throws(() => updateLobbyRecord(record, 'player', { 'players.p1.taste': { song: 'Apple', tags: ['late night', 'bouncy'], preview: { provider: 'apple', title: 'Apple', url: 'https://music.apple.com/us/song/123' } } }), /Spotify/);
     for (const [key, value] of [['art', 'http://i.scdn.co/a'], ['url', 'https://open.spotify.com/playlist/' + id], ['unexpected', 'x']]) assert.throws(() => updateLobbyRecord(record, 'player', { 'players.p1.taste': { song: 'Song', tags: ['late night', 'bouncy'], preview: { ...results[0], [key]: value } } }));
 
+    // Artist profiles: Deezer similar artists + MusicBrainz genres, with a 503 retry and tag fallback.
+    const { GET: PROFILE } = load('app/api/artist-profile/route.ts');
+    const mbid = '00000000-0000-0000-0000-000000000001';
+    let detailCalls = 0, userAgents = new Set();
+    global.fetch = async (value, options = {}) => {
+      const endpoint = new URL(value);
+      if (endpoint.hostname === 'api.deezer.com' && endpoint.pathname === '/search/artist') return Response.json({ data: [{ id: 7, name: 'Another Artist' }, { id: 9, name: 'Frank Ocean' }] });
+      if (endpoint.hostname === 'api.deezer.com' && endpoint.pathname === '/artist/9/related') return Response.json({ data: [{ name: 'SZA' }, { name: 'Frank Ocean' }, { name: 'Daniel Caesar' }, { nope: 1 }] });
+      assert.equal(endpoint.hostname, 'musicbrainz.org');
+      userAgents.add(options.headers['User-Agent']);
+      if (endpoint.pathname === '/ws/2/artist/') return Response.json({ artists: [{ id: mbid, name: 'Frank Ocean', score: 100, tags: [{ name: 'seen live', count: 5 }, { name: 'neo soul', count: 2 }] }] });
+      detailCalls++;
+      if (detailCalls === 1) return new Response('slow down', { status: 503 });
+      return Response.json({ genres: [{ name: 'Alternative R&B', count: 3 }, { name: 'neo soul', count: 1 }, { name: 'zero', count: 0 }] });
+    };
+    const profile = await (await PROFILE({ nextUrl: new URL('http://x/api/artist-profile?artist=Frank%20Ocean') })).json();
+    assert.deepEqual(profile, { leadArtist: 'Frank Ocean', similar: ['SZA', 'Daniel Caesar'], genres: ['alternative r&b', 'neo soul'] }, 'exact-name artist, self removed, curated genres');
+    assert.equal(detailCalls, 2, 'retries once after a MusicBrainz 503');
+    assert.ok([...userAgents].every(agent => /^FlipThis\/1\.0/.test(agent)), 'identifies itself to MusicBrainz');
+    global.fetch = async value => {
+      const endpoint = new URL(value);
+      if (endpoint.hostname === 'api.deezer.com') throw Error('Deezer offline');
+      if (endpoint.pathname === '/ws/2/artist/') return Response.json({ artists: [{ id: mbid, name: 'Solo Act', score: 98, tags: [{ name: 'seen live', count: 5 }, { name: 'pop punk', count: 3 }, { name: 'american', count: 2 }] }] });
+      return new Response('busy', { status: 503 });
+    };
+    const fallback = await (await PROFILE({ nextUrl: new URL('http://x/api/artist-profile?artist=Solo%20Act') })).json();
+    assert.deepEqual(fallback, { leadArtist: 'Solo Act', similar: [], genres: ['pop punk'] }, 'falls back to genre-like tags; outages leave matching usable');
+    assert.equal((await PROFILE({ nextUrl: new URL('http://x/api/artist-profile') })).status, 400);
+
     global.fetch = async value => { if (new URL(value).hostname === 'accounts.spotify.com') return Response.json({ access_token: 'token', expires_in: 3600 }); throw Error('Spotify offline'); };
     assert.equal((await GET(request('song artist'))).status, 503, 'outages return a friendly error');
   } finally { global.fetch = originalFetch; process.env = env; }
-  console.log('PASS: Spotify IDs/embeds, safe media hosts, Spotify search with cached credentials, result validation, outages, and Spotify-only taste saves.');
+  console.log('PASS: Spotify IDs/embeds, safe media hosts, Spotify search with cached credentials, artist profiles (similar artists, subgenres, rate-limit retry, fallbacks), result validation, outages, and Spotify-only taste saves.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

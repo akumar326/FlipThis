@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { BPM, KEY_LABEL } from '@/lib/config';
 import { invitePath, loadSession, resolveCode, saveSession, sessionPath, type Session } from '@/lib/session';
 import { createLobby, joinLobby } from '@/lib/roomStores';
 import { Chassis } from '@/components/Chassis';
@@ -49,15 +48,7 @@ export default function JoinPage() {
     else if (!name.trim()) setError('Add your name first.');
     else enter({ role: 'player', slot: result.slot, name: name.trim().slice(0, 20) });
   }
-  return <Chassis left={<>
-    <div className="brand">flip<span>this</span></div>
-    <p className="hint">Battles bring people in. Crews make them stay.</p>
-    <p className="hint">Flip a shared sample, vote blind, swap feedback, and remix each other’s beats. Up to 20 creators. No account signup.</p>
-  </>} screen={<>
-    <div className="screen-top"><span className="screen-label">FLIPTHIS · SHARED MUSIC MAKING</span><span className="screen-label">{BPM} BPM · {KEY_LABEL}</span></div>
-    <div className="screen-title">{tab === 'create' ? 'Bring your crew into a battle' : 'Join the room. Find your sound.'}</div>
-    <div className="screen-label">{online === null ? 'CHECKING CONNECTION…' : transport === 'online' ? 'ONLINE LOBBIES · UP TO 20 PLAYERS' : 'LOCAL PRACTICE · TABS ON THIS DEVICE'}</div>
-  </>}>
+  return <Chassis left={<div className="brand brand-xl">flip<span>this</span></div>}>
     <section className="panel stack" style={{ maxWidth: 620, width: '100%', margin: '0 auto', gap: 18 }}>
       <div className="row" role="group" aria-label="Lobby action">
         <button className={`btn ${tab === 'join' ? 'btn-dark' : 'btn-ghost'}`} type="button" onClick={() => { setTab('join'); setError(''); }}>Join a lobby</button>

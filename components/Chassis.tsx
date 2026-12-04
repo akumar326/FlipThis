@@ -22,13 +22,14 @@ export function PhasePills({ phase }: { phase: Phase }) {
 
 /** A compact top bar (brand + phase display) over a stage that fills the rest of the
  * viewport, so each phase fits on one screen without page scrolling on laptops. */
-export function Chassis({ left, screen, children }: { left: React.ReactNode; screen: React.ReactNode; children: React.ReactNode }) {
+export function Chassis({ left, screen, children, scroll = false }: { left: React.ReactNode; screen?: React.ReactNode; children: React.ReactNode; scroll?: boolean }) {
+  // Beat-making screens scroll normally at full size instead of squeezing into the viewport.
   return (
-    <main className="page">
+    <main className={`page${scroll ? ' page-scroll' : ''}`}>
       <div className="chassis">
-        <header className="topbar">
+        <header className={`topbar${screen ? '' : ' topbar-solo'}`}>
           <div className="brandbox">{left}</div>
-          <div className="screen">{screen}</div>
+          {screen && <div className="screen">{screen}</div>}
         </header>
         <div className="stage">{children}</div>
       </div>

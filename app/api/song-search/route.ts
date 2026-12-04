@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { allowedSongMedia, songEmbed, type SongPreview } from '@/lib/songs';
+import { forgetSpotifyToken, spotifyReady, spotifyToken } from '@/lib/server/spotify';
 
 /**
  * Song search for Taste Drop, backed by the official Spotify Web API
@@ -10,26 +11,6 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const RESULT_LIMIT = 6; // Spotify Development Mode allows at most 10 per search.
-let cachedToken: { value: string; expires: number } | null = null;
-
-function spotifySearchReady(): boolean {
-  return !!(process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET);
-}
-
-async function accessToken(): Promise<string> {
-  if (cachedToken && cachedToken.expires > Date.now() + 30_000) return cachedToken.value;
-  const credentials = Buffer.from(`${process.env.SPOTIFY_CLIENT_ID}:${process.env.SPOTIFY_CLIENT_SECRET}`).toString('base64');
-  const response = await fetch('https://accounts.spotify.com/api/token', {
-    method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(6500),
-    headers: { Authorization: `Basic ${credentials}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'grant_type=client_credentials',
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || typeof data.access_token !== 'string') throw new Error('Spotify sign-in failed');
-  cachedToken = { value: data.access_token, expires: Date.now() + (Number(data.expires_in) || 3600) * 1000 };
-  return cachedToken.value;
-}
-
 interface SpotifyTrack {
   id?: unknown; name?: unknown;
   artists?: { id?: unknown; name?: unknown }[];
@@ -43,10 +24,12 @@ function toPreview(track: SpotifyTrack): SongPreview | null {
   // Prefer the ~300px cover; Spotify lists images largest first.
   const art = (images.find(image => Number(image.width) <= 320 && Number(image.width) >= 200) || images[images.length - 1])?.url;
   const trackTitle = track.name.slice(0, 200);
+  const lead = track.artists?.[0]?.name;
   const preview: SongPreview = {
     provider: 'spotify', title: (artist ? `${artist} – ${trackTitle}` : trackTitle).slice(0, 100),
     url: `https://open.spotify.com/track/${track.id}`, trackTitle,
     ...(artist ? { artist } : {}),
+    ...(typeof lead === 'string' && lead ? { leadArtist: lead.slice(0, 200) } : {}),
     ...(allowedSongMedia(art, 'art') ? { art: art as string } : {}),
   };
   return songEmbed(preview) ? preview : null;
@@ -72,13 +55,13 @@ async function addGenres(token: string, tracks: SpotifyTrack[], results: SongPre
 export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams.get('q')?.trim() || '';
   if (query.length < 2 || query.length > 100) return NextResponse.json({ results: [], error: 'Type at least 2 characters of a song or artist.' }, { status: 400 });
-  if (!spotifySearchReady()) return NextResponse.json({ results: [], error: 'Spotify search isn’t set up on this server yet. Ask the host to add the Spotify keys.' }, { status: 503 });
+  if (!spotifyReady()) return NextResponse.json({ results: [], error: 'Spotify search isn’t set up on this server yet. Ask the host to add the Spotify keys.' }, { status: 503 });
   try {
-    const token = await accessToken();
+    const token = await spotifyToken();
     const url = new URL('https://api.spotify.com/v1/search');
     url.search = new URLSearchParams({ q: query, type: 'track', limit: String(RESULT_LIMIT), market: 'US' }).toString();
     const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(8000), headers: { Authorization: `Bearer ${token}` } });
-    if (response.status === 401) cachedToken = null;
+    if (response.status === 401) forgetSpotifyToken();
     if (!response.ok) throw new Error('Spotify search unavailable');
     const data = await response.json();
     const tracks: SpotifyTrack[] = [];

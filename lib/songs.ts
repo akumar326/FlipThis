@@ -7,6 +7,12 @@ export interface SongPreview {
   artist?: string;
   trackTitle?: string;
   genre?: string;
+  /** First credited artist, used for artist matching. */
+  leadArtist?: string;
+  /** The lead artist's genres and subgenres (MusicBrainz), most-voted first. */
+  genres?: string[];
+  /** Artists with a similar sound to the lead artist (Deezer). */
+  similar?: string[];
 }
 
 /** Only provider URLs are converted into embeds; never accept arbitrary frames. */

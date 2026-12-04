@@ -201,9 +201,14 @@ async function main() {
     await maya.getByRole('heading', { name: 'All 1 votes in' }).waitFor();
     await phase(host, 'Reveal');
     await rae.getByRole('heading', { name: 'Results', exact: true }).waitFor();
-    assert.equal(await rae.locator('.comments').count(), 0, 'comments stay folded until a submission is clicked');
-    for (const toggle of await rae.locator('.comments-toggle').all()) await toggle.click();
-    await waitFor(() => rae.getByText(/This makes me feel hopeful.|I liked the contrast at the end./).count().then(count => count > 0), 'revealed feedback');
+    assert.equal(await rae.locator('.comments, .podium-comments').count(), 0, 'comments stay folded until a submission is clicked');
+    let found = false;
+    for (const toggle of await rae.locator('.comments-toggle').all()) {
+      await toggle.click();
+      await rae.waitForTimeout(150);
+      if (await rae.getByText(/This makes me feel hopeful.|I liked the contrast at the end./).count()) { found = true; break; }
+    }
+    assert.ok(found, 'revealed feedback opens under the clicked submission');
     await openChat(maya);
     await maya.getByText('Welcome to the online lobby', { exact: true }).waitFor();
     await phase(host, 'Flip Back');

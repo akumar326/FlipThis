@@ -85,4 +85,38 @@ assert.deepEqual(record.room.pairs, before, 'server applies the actual matcher w
 const bad = song('Artist', 'Rock'); bad.preview.genre = { unsafe: true };
 record = updateLobbyRecord(record, 'host', { phase: 'taste' });
 assert.throws(() => updateLobbyRecord(record, 'person0', { 'players.p1.taste': bad }), /preview/);
-console.log('PASS: semantic vibes, song/artist/genre evidence, negation, sparse legacy tastes, global pair/trio optimum, stable ties, capacity, validation and server locking.');
+// Different artists that sound alike: similar-artist links, shared neighbors and subgenres.
+const profile = (artist, genres, similar, title = 'Track') => ({ song: `${artist} – ${title}`, tags: ['unmapped purple', 'unmapped silver'], preview: { provider: 'spotify', title: `${artist} – ${title}`, url: `https://open.spotify.com/track/${(artist.replace(/\W/g, '') + 'x'.repeat(22)).slice(0, 22)}`, artist, leadArtist: artist, trackTitle: title, genres, similar } });
+const sounds = roomFrom([
+  profile('Frank Ocean', ['contemporary r&b', 'alternative r&b', 'neo soul'], ['Daniel Caesar', 'Childish Gambino', 'SZA', 'Steve Lacy']),
+  profile('Paramore', ['pop punk', 'emo', 'alternative rock'], ['Fall Out Boy', 'My Chemical Romance', 'All Time Low']),
+  profile('Childish Gambino', ['alternative hip hop', 'neo soul', 'funk'], ['Frank Ocean', 'Steve Lacy', 'Tyler, The Creator']),
+  profile('Fall Out Boy', ['pop punk', 'emo', 'pop rock'], ['Panic! At the Disco', 'All Time Low', 'My Chemical Romance']),
+]);
+assert.deepEqual(automaticPairs(sounds), { p1: 'p3', p3: 'p1', p2: 'p4', p4: 'p2' }, 'different artists with a similar sound are matched');
+const ocean = tasteFit(sounds, 'p1', 'p3').reasons.join(' | ');
+assert.match(ocean, /Similar artists: (Frank Ocean and Childish Gambino|Childish Gambino and Frank Ocean)/);
+assert.match(ocean, /Similar sound: both close to Steve Lacy/);
+assert.match(ocean, /Same subgenre: neo soul/);
+assert.match(tasteFit(sounds, 'p2', 'p4').reasons.join(' | '), /Same subgenre: pop punk, emo|Same subgenre: emo, pop punk/);
+assert.equal(tasteFit(sounds, 'p1', 'p2').score, 60, 'identical vibes score 60; unrelated artists and genres add nothing');
+// Neighbors alone (neither lists the other) still count, and genre families help when subgenres differ.
+const neighbors = roomFrom([profile('Artist One', ['house'], ['Shared One', 'Shared Two']), profile('Artist Two', ['techno'], ['Shared One', 'Shared Two', 'Other'])]);
+assert.match(tasteFit(neighbors, 'p1', 'p2').reasons.join(' | '), /Similar sound: both close to Shared One, Shared Two/);
+assert.match(tasteFit(neighbors, 'p1', 'p2').reasons.join(' | '), /Related genres: house \/ techno/);
+// Featured artists count as the same artist.
+const feat = roomFrom([{ ...profile('SZA', [], []), preview: { ...profile('SZA', [], []).preview, artist: 'SZA, Kendrick Lamar' } }, profile('Kendrick Lamar', [], [])]);
+assert.match(tasteFit(feat, 'p1', 'p2').reasons.join(' | '), /Same artist/);
+// Vibes still carry most of the weight: music evidence is capped at 40 points.
+assert.ok(tasteFit(sounds, 'p1', 'p3').score - 60 <= 40 && tasteFit(sounds, 'p1', 'p3').score > 60);
+// Profiles are validated when saved online.
+let profiled = createLobbyRecord('GHJKLM', 'Profiles', 'Host', 'host');
+profiled = joinLobbyRecord(profiled, 'Pat', 'pat').record;
+profiled = updateLobbyRecord(profiled, 'host', { phase: 'taste' });
+const good = { ...profile('Frank Ocean', ['neo soul'], ['SZA']), tags: ['late night', 'drifting'] };
+assert.deepEqual(updateLobbyRecord(profiled, 'pat', { 'players.p1.taste': good }).room.players.p1.taste.preview.similar, ['SZA']);
+for (const bad of [{ genres: 'neo soul' }, { similar: Array(30).fill('A') }, { similar: [42] }, { leadArtist: 'x'.repeat(300) }]) {
+  assert.throws(() => updateLobbyRecord(profiled, 'pat', { 'players.p1.taste': { ...good, preview: { ...good.preview, ...bad } } }), /preview/);
+}
+
+console.log('PASS: semantic vibes, similar-sounding artists (related, shared neighbors, subgenres, featured credits), song/artist/genre evidence, negation, sparse legacy tastes, global pair/trio optimum, stable ties, capacity, validation and server locking.');

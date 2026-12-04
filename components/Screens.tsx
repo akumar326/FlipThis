@@ -72,6 +72,29 @@ export function TasteDrop({ room, store, slot }: PS) {
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(!mine);
   const [error, setError] = useState('');
+  // Similar artists and subgenres for the picked song's lead artist, used by matching.
+  const profile = useRef<{ url: string; done: Promise<Preview | undefined> } | null>(null);
+  const [profiling, setProfiling] = useState(false);
+  const pick = (picked: Preview | undefined) => {
+    setPreview(picked); setError('');
+    profile.current = null;
+    const lead = picked?.leadArtist || picked?.artist?.split(',')[0];
+    if (!picked || !lead || picked.similar) return;
+    setProfiling(true);
+    const done = fetch(`/api/artist-profile?artist=${encodeURIComponent(lead)}`, { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!data || profile.current?.url !== picked.url) return undefined;
+        const enriched: Preview = { ...picked, leadArtist: String(data.leadArtist || lead).slice(0, 200),
+          ...(Array.isArray(data.genres) && data.genres.length ? { genres: data.genres.slice(0, 8) } : {}),
+          ...(Array.isArray(data.similar) && data.similar.length ? { similar: data.similar.slice(0, 25) } : {}) };
+        setPreview(current => current?.url === picked.url ? enriched : current);
+        return enriched;
+      })
+      .catch(() => undefined)
+      .finally(() => { if (profile.current?.url === picked.url) setProfiling(false); });
+    profile.current = { url: picked.url, done };
+  };
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!preview) { setError('Search for your song and select it from the Spotify results.'); return; }
@@ -79,7 +102,11 @@ export function TasteDrop({ room, store, slot }: PS) {
     if (normalized.length !== 2) { setError('Write two different vibe tags.'); return; }
     setSaving(true);
     try {
-      await store.update({ [`players.${slot}.taste`]: { song: preview.title.slice(0, 100), tags: normalized, preview } });
+      // Give the artist lookup a moment to finish; save without it if it is slow.
+      const pending = profile.current?.url === preview.url ? profile.current.done : undefined;
+      const enriched = pending ? await Promise.race([pending, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 4000))]) : undefined;
+      const chosen = enriched || preview;
+      await store.update({ [`players.${slot}.taste`]: { song: chosen.title.slice(0, 100), tags: normalized, preview: chosen } });
       setEditing(false);
     } catch (err) { setError(err instanceof Error && err.message ? err.message : 'Your taste could not be saved. Please try again.'); }
     finally { setSaving(false); }
@@ -91,10 +118,11 @@ export function TasteDrop({ room, store, slot }: PS) {
         {editing ? (
           <form className="stack scroll-y" style={{ gap: 16 }} onSubmit={save} noValidate>
             <h2 style={{ fontSize: 18 }}>Drop one song that defines your taste</h2>
-            <SongSearch picked={preview} onPick={picked => { setPreview(picked); setError(''); }} />
+            <SongSearch picked={preview} onPick={pick} />
+            {preview && <p className="hint" style={{ margin: 0 }} aria-live="polite">{profiling ? 'Finding artists with a similar sound…' : preview.genres?.length || preview.similar?.length ? `Matching will also look at ${[preview.genres?.slice(0, 2).join(', '), preview.similar?.length ? `artists like ${preview.similar.slice(0, 2).join(' and ')}` : ''].filter(Boolean).join(' · ')}.` : ''}</p>}
             <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0, gap: 10 }}>
               <legend style={{ fontWeight: 600, marginBottom: 4 }}>Describe the vibe in your own words</legend>
-              <span className="hint">Two short tags, like “late night” or “bouncy”. Your Flip Back partner is matched by these, plus your song’s artist and genre.</span>
+              <span className="hint">Two short tags, like “late night” or “bouncy”. Your Flip Back partner is matched by these, plus your artist’s sound: similar artists and shared genres or subgenres.</span>
               <div className="row" style={{ flexWrap: 'nowrap' }}>{[0, 1].map(i => <div className="field grow" key={i}>
                 <label htmlFor={`vibe-${i}`}>Vibe {i + 1}</label>
                 <input id={`vibe-${i}`} className="input" maxLength={30} value={tags[i] || ''} placeholder={i === 0 ? 'e.g. late night' : 'e.g. bouncy'}
@@ -251,7 +279,7 @@ function Submission({ room, row, slot, open, onToggle, idPrefix, podium }: { roo
   </article>;
 }
 
-/** Podium for the top three, then everyone else. 100 points per matchup win. */
+/** Game-show podium for the top three (blocks rise 3rd → 2nd → 1st), then everyone else. 100 points per win. */
 export function Leaderboard({ room, slot, idPrefix = 'reveal' }: { room: RoomState; slot?: SlotId; idPrefix?: string }) {
   const rows = standings(room);
   const [open, setOpen] = useState<SlotId | null>(null);
@@ -259,16 +287,42 @@ export function Leaderboard({ room, slot, idPrefix = 'reveal' }: { room: RoomSta
   const top = rows.slice(0, 3);
   const rest = rows.slice(3);
   const order = [top[1], top[0], top[2]].filter(Boolean) as Standing[];
+  const openTop = top.find(row => row.slot === open);
+  const feedback = openTop ? feedbackFor(room, openTop.slot) : [];
   return <div className="leaderboard">
-    <div className="podium" style={{ gridTemplateColumns: `repeat(${order.length}, minmax(0, 1fr))` }}>
-      {order.map(row => {
-        // Ties share a place, so medals and stand heights follow the rank.
-        const place = Math.min(row.rank, 3);
-        return <div key={row.slot} className="podium-col" data-place={place}>
-          <Submission room={room} row={row} slot={slot} open={open === row.slot} onToggle={() => toggle(row.slot)} idPrefix={idPrefix} podium />
-          <div className="podium-stand"><span className="podium-medal" aria-hidden="true">{['🥇', '🥈', '🥉'][place - 1]}</span><span className="podium-place">{ordinal(row.rank)}</span></div>
-        </div>;
-      })}
+    <div className="podium-stage">
+      <div className="podium" style={{ gridTemplateColumns: `repeat(${order.length}, minmax(0, 1fr))` }}>
+        {order.map(row => {
+          // Block height follows podium position; the medal shows the real (shared) rank.
+          const place = rows.indexOf(row) + 1;
+          const medal = Math.min(row.rank, 3);
+          const count = feedbackFor(room, row.slot).length;
+          const name = playerName(room, row.slot);
+          return <div key={row.slot} className="podium-col" data-place={place} data-open={open === row.slot} data-me={row.slot === slot} onClick={() => toggle(row.slot)}>
+            <div className="podium-name">
+              <span className="dot" style={{ background: SLOT_BY_ID[row.slot].color }} />
+              <span className="truncate">{name}</span>{row.slot === slot && <span className="podium-you">you</span>}
+            </div>
+            <div className="podium-block">
+              <span className="podium-medal" data-medal={medal} aria-label={`${ordinal(row.rank)} place`}>{row.rank}</span>
+              <span className="podium-points"><strong>{row.points}</strong> pts</span>
+              <div className="podium-play" onClick={e => e.stopPropagation()}><BeatPlayer id={`${idPrefix}-${row.slot}`} beat={votingBeat(room, row.slot)} label={`${name}’s beat`} /></div>
+              <button type="button" className="comments-toggle" aria-expanded={open === row.slot} aria-controls={`${idPrefix}-podium-comments`} onClick={e => { e.stopPropagation(); toggle(row.slot); }}>
+                💬 {count ? `${count} comment${count === 1 ? '' : 's'}` : 'No comments'} · {open === row.slot ? 'hide' : 'click to read'}
+              </button>
+            </div>
+          </div>;
+        })}
+      </div>
+      {openTop && <div id={`${idPrefix}-podium-comments`} className="podium-comments">
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <strong>Comments on {playerName(room, openTop.slot)}’s beat</strong>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(null)}>Close</button>
+        </div>
+        {feedback.length ? feedback.map(note => <div key={note.author} className="comment">
+          <SeatChip room={room} slot={note.author} /><p className="feedback-text">{note.text}</p>
+        </div>) : <p className="hint" style={{ margin: 0 }}>No comments were left on this submission.</p>}
+      </div>}
     </div>
     {!!rest.length && <div className="rest-list">
       {rest.map(row => <Submission key={row.slot} room={room} row={row} slot={slot} open={open === row.slot} onToggle={() => toggle(row.slot)} idPrefix={idPrefix} />)}

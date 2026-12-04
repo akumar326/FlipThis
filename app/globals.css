@@ -414,3 +414,93 @@ details > summary { cursor: pointer; font-size: 13px; color: var(--muted); paddi
 .status-grid { font-size: 12px; }
 .status-grid th, .status-grid td { padding: 7px 6px; }
 .status-grid code { white-space: nowrap; font-size: 11px; }
+
+/* ======================================================================
+   Beat-making phases (Flip, Flip Back): original full-size studio with
+   normal page scrolling, so nothing is squeezed or cut off.
+   ====================================================================== */
+.kit .num { display: none; }
+.page-scroll { height: auto; padding: 10px 10px 48px; }
+.page-scroll .chassis { height: auto; }
+.page-scroll .stage, .page-scroll .studio { overflow: visible; }
+.page-scroll .studio { gap: 12px; }
+.page-scroll .studio-transport .btn-play { height: 48px; width: 72px; }
+.page-scroll .arrangement { overflow-x: auto; }
+.page-scroll .arrangement .grid-row { grid-template-columns: 210px repeat(var(--arrangement-bars, 16), minmax(48px, 1fr)); min-width: 1080px; gap: 6px; margin-bottom: 6px; }
+.page-scroll .lane-sounds { flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: center; gap: 7px; padding: 8px 12px 8px 0; }
+.page-scroll .lane-sounds .lane-label { flex: none; font-size: 13px; }
+.page-scroll .lane-sounds.sounds-heading { justify-content: flex-end; }
+.page-scroll .sound-pills { flex: none; }
+.page-scroll .sound-pill { padding: 5px 6px; font-size: 12px; }
+.page-scroll .mini-wave { width: 36px; height: 19px; }
+.page-scroll .arrangement-cell { min-height: 88px; font-size: 15px; }
+.page-scroll .drums { gap: 20px; padding-top: 14px; }
+.page-scroll .kits { flex: 0 0 260px; gap: 12px; }
+.page-scroll .kits h2, .page-scroll .seq-head h2 { font-size: 15px; }
+.page-scroll .kit-grid { gap: 8px; }
+.page-scroll .kit { height: 72px; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border-radius: 14px; }
+.page-scroll .kit .num { display: block; font-family: var(--mono); font-size: 22px; line-height: 1; }
+.page-scroll .kit .led { position: absolute; top: 12px; right: 12px; width: 10px; height: 10px; }
+.page-scroll .seq-row { grid-template-columns: 72px repeat(var(--drum-steps, 8), minmax(0, 1fr)); margin-bottom: 8px; }
+.page-scroll .seq-row .pad { height: 54px; border-radius: 12px; }
+.page-scroll .seq-hint { margin-bottom: 10px; }
+
+/* ======================================================================
+   Game-show podium: purple stage, rising blocks (3rd → 2nd → 1st),
+   medal badges, names above the blocks.
+   ====================================================================== */
+.podium-stage { position: relative; border-radius: 18px; padding: 18px 18px 0; overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #5B25B0 0%, #3A1386 55%, #26095E 100%); }
+.podium-stage::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(40% 50% at 50% 30%, rgba(255, 255, 255, .14), transparent 70%); }
+.podium { position: relative; display: grid; gap: 14px; align-items: end; width: 100%; max-width: 900px; margin: 0 auto; }
+.podium-col { display: flex; flex-direction: column; align-items: stretch; gap: 40px; min-width: 0; cursor: pointer; }
+.podium-name { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; color: #fff; font-size: 18px; font-weight: 800; letter-spacing: -.2px; text-shadow: 0 2px 0 rgba(0, 0, 0, .25); opacity: 0; animation: podium-fade .4s ease-out forwards; animation-delay: calc(var(--rise-delay) + .55s); }
+.podium-col[data-place="1"] .podium-name { font-size: 22px; }
+.podium-you { flex-shrink: 0; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #fff; color: #3A1386; text-shadow: none; }
+.podium-block { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 10px; padding: 40px 12px 14px; border-radius: 12px 12px 0 0; color: #fff; background: linear-gradient(180deg, #8C52E0 0%, #6B33C2 100%); box-shadow: inset 0 6px 0 rgba(255, 255, 255, .18), inset 0 -4px 0 rgba(0, 0, 0, .12); transform-origin: bottom; transform: scaleY(0); animation: podium-rise .7s cubic-bezier(.2, .9, .25, 1.15) forwards; animation-delay: var(--rise-delay); }
+.podium-col[data-place="1"] { --rise-delay: 1.5s; }
+.podium-col[data-place="2"] { --rise-delay: .8s; }
+.podium-col[data-place="3"] { --rise-delay: .15s; }
+.podium-col[data-place="1"] .podium-block { min-height: clamp(190px, 30vh, 270px); background: linear-gradient(180deg, #9A5FEA 0%, #7238CB 100%); }
+.podium-col[data-place="2"] .podium-block { min-height: clamp(150px, 23vh, 210px); }
+.podium-col[data-place="3"] .podium-block { min-height: clamp(120px, 18vh, 165px); }
+.podium-col[data-open="true"] .podium-block { box-shadow: inset 0 6px 0 rgba(255, 255, 255, .18), 0 0 0 3px #fff; }
+.podium-col[data-me="true"] .podium-block { outline: 3px dashed rgba(255, 255, 255, .55); outline-offset: -8px; }
+.podium-medal { position: absolute; top: -26px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; width: 54px; height: 54px; border-radius: 50%; font-family: var(--mono); font-size: 24px; font-weight: 800; color: #2B1A05; border: 4px solid rgba(255, 255, 255, .9); box-shadow: 0 4px 0 rgba(0, 0, 0, .25); }
+.podium-col[data-place="1"] .podium-medal { width: 64px; height: 64px; top: -32px; font-size: 30px; }
+.podium-medal[data-medal="1"] { background: radial-gradient(circle at 35% 30%, #FFF2B0, #F5C542 55%, #C9921A); }
+.podium-medal[data-medal="2"] { background: radial-gradient(circle at 35% 30%, #FFFFFF, #D7DCE5 55%, #9EA6B5); }
+.podium-medal[data-medal="3"] { background: radial-gradient(circle at 35% 30%, #FFD9B8, #E09A62 55%, #A8622E); }
+.podium-points { font-family: var(--mono); font-size: 14px; opacity: .92; }
+.podium-points strong { font-size: 26px; }
+.podium-col[data-place="1"] .podium-points strong { font-size: 32px; }
+.podium-play { width: 100%; max-width: 220px; }
+.podium-play .btn-play { height: 40px; width: 56px; background: #fff; border-color: #fff; color: #3A1386; }
+.podium-play .grow { background: rgba(255, 255, 255, .25) !important; }
+.podium-play .grow > div { background: #fff !important; }
+.podium-block .comments-toggle { align-self: center; color: rgba(255, 255, 255, .9); text-decoration-color: rgba(255, 255, 255, .6); }
+.podium-comments { position: relative; margin: 0 -18px; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; background: var(--card); border-top: 4px solid #6B33C2; max-height: 260px; overflow-y: auto; }
+@keyframes podium-rise { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes podium-fade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .podium-block { animation: none; transform: none; }
+  .podium-name { animation: none; opacity: 1; }
+}
+@container (max-width: 720px) {
+  .podium-stage { padding: 18px 10px 0; }
+  .podium { gap: 8px; }
+  .podium-name, .podium-col[data-place="1"] .podium-name { font-size: 14px; }
+  .podium-points strong, .podium-col[data-place="1"] .podium-points strong { font-size: 20px; }
+  .podium-block { padding: 34px 8px 10px; }
+  .podium-medal, .podium-col[data-place="1"] .podium-medal { width: 46px; height: 46px; top: -23px; font-size: 20px; }
+  .podium-comments { margin: 0 -10px; }
+}
+@media (max-width: 900px), (max-height: 600px) {
+  .podium { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+}
+
+/* Bigger logo: large and centered on the join page, larger in the game top bar. */
+.brand { font-size: 30px; letter-spacing: -.8px; }
+.topbar-solo { grid-template-columns: 1fr; }
+.topbar-solo .brandbox { max-width: none; justify-content: center; padding: 22px 14px; }
+.brand-xl { font-size: clamp(56px, 9vw, 96px); letter-spacing: -2.5px; line-height: 1; }
+@container (max-width: 720px) { .podium-col { gap: 30px; } }
