@@ -75,7 +75,8 @@ export async function artistProfile(name: string): Promise<ArtistProfile> {
     similar: similar.status === 'fulfilled' ? similar.value.filter(n => artistKey(n) !== key) : [],
     genres: genres.status === 'fulfilled' ? genres.value : [],
   };
-  // Only cache useful answers so a temporary outage is retried next time.
-  if (profile.similar.length || profile.genres.length) cache.set(key, { profile, expires: Date.now() + 12 * 3600_000 });
+  // Cache complete answers for 12 hours; partial ones (e.g. a MusicBrainz rate limit) only briefly, so they are retried.
+  if (profile.similar.length && profile.genres.length) cache.set(key, { profile, expires: Date.now() + 12 * 3600_000 });
+  else if (profile.similar.length || profile.genres.length) cache.set(key, { profile, expires: Date.now() + 60_000 });
   return profile;
 }
